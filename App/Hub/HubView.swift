@@ -125,9 +125,12 @@ struct HubView: View {
             .onChanged { value in
                 let anchor = lookAnchor ?? (hub.yaw, hub.pitch)
                 lookAnchor = anchor
-                let sensitivity: Float = 3.2 / Float(width)
-                hub.yaw = anchor.yaw - Float(value.translation.width) * sensitivity
-                hub.pitch = anchor.pitch - Float(value.translation.height) * sensitivity
+                // Eine Wischbewegung über die ganze Breite ≈ 180°; vertikal etwas träger
+                let sensitivity: Float = .pi / Float(width)
+                hub.look(
+                    yaw: anchor.yaw - Float(value.translation.width) * sensitivity,
+                    pitch: anchor.pitch - Float(value.translation.height) * sensitivity * 0.7
+                )
             }
             .onEnded { _ in lookAnchor = nil }
     }

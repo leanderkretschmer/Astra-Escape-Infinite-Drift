@@ -23,7 +23,15 @@ final class EscapeRenderer {
     private var obstaclePool: [String: [SCNNode]] = [:]
     private var collectiblePool: [String: [SCNNode]] = [:]
     private var cameraShake: Float = 0
-    private var fov: CGFloat = 74
+    /// Vertikaler Bildwinkel. Vertikal statt horizontal, damit der Astronaut im
+    /// Hochformat groß genug bleibt (horizontal 74° ergab vertikal >110°).
+    private var fov: CGFloat = 70
+    /// Geglättete Kamera-Grundposition (ohne Shake).
+    private var cameraBase = SIMD3<Float>(0, 1.2, 5)
+
+    /// Abstand hinter dem Spieler und Höhe darüber.
+    private let cameraDistance: Float = 5.6
+    private let cameraHeight: Float = 1.25
 
     /// Ab hier werden neue Objekte eingeblendet (verdeckt das Auftauchen am Spawn-Horizont).
     private let fadeStartZ: Float = -168
@@ -34,7 +42,7 @@ final class EscapeRenderer {
         scene.rootNode.addChildNode(worldRoot)
 
         let camera = SCNCamera()
-        camera.projectionDirection = .horizontal
+        camera.projectionDirection = .vertical
         camera.fieldOfView = fov
         camera.zNear = 0.1
         camera.zFar = 700
@@ -46,7 +54,7 @@ final class EscapeRenderer {
         camera.vignettingIntensity = 0.4
         camera.vignettingPower = 0.6
         cameraNode.camera = camera
-        cameraNode.position = SCNVector3(0, 1, 6.5)
+        cameraNode.simdPosition = cameraBase
         scene.rootNode.addChildNode(cameraNode)
 
         addLights()
@@ -127,17 +135,33 @@ final class EscapeRenderer {
             flame.particleVelocity = boosting ? 7 : 3
         }
 
-        // Kamera: folgt verzögert, damit der Spieler sich im Bild bewegt
-        let follow = SIMD3<Float>(state.position.x * 0.6, state.position.y * 0.55 + 1.1, 6.5)
-        var cameraPos = simd_mix(cameraNode.simdPosition, follow, SIMD3(repeating: min(1, dt * 6)))
+        // Kamera: Die Spielerbewegung ist bereits träge geglättet, daher folgt die Kamera direkt
+        // (90 % seitlich, 85 % vertikal) ohne eigene Verzögerung. Der Astronaut bleibt so im
+        // schmalen Hochformat nahe der Bildmitte; der Rest-Versatz macht Ausweichen sichtbar.
+        cameraBase = SIMD3(
+            state.position.x * 0.9,
+            state.position.y * 0.85 + cameraHeight,
+            cameraDistance
+        )
+        var cameraPos = cameraBase
         cameraShake = max(0, cameraShake - dt * 2.5)
         if cameraShake > 0 {
-            cameraPos += SIMD3(Float.random(in: -1...1), Float.random(in: -1...1), 0) * cameraShake * 0.25
+            cameraPos += SIMD3(Float.random(in: -1...1), Float.random(in: -1...1), 0) * cameraShake * 0.2
         }
         cameraNode.simdPosition = cameraPos
-        cameraNode.simdLook(at: SIMD3(state.position.x * 0.85, state.position.y * 0.8, -25))
-        let targetFov: CGFloat = boosting ? 90 : 74 + CGFloat(min(state.forwardSpeed / 80, 1)) * 6
-        fov += (targetFov - fov) * CGFloat(min(1, dt * 3))
+        // Blickpunkt vor dem Spieler und leicht über ihm: Spieler sitzt im unteren Drittel,
+        // der Weg voraus nimmt den Großteil des Bildes ein.
+        // Up-Vektor explizit setzen: `simdLook(at:)` übernimmt sonst den aktuellen Up-Vektor
+        // des Knotens, wodurch sich das Mitrollen Frame für Frame aufaddiert hätte.
+        cameraNode.simdLook(
+            at: SIMD3(cameraBase.x * 1.02, cameraBase.y - cameraHeight + 0.6, -30),
+            up: SIMD3(0, 1, 0),
+            localFront: SIMD3(0, 0, -1)
+        )
+        // Dezentes Mitrollen in Kurven
+        cameraNode.simdOrientation = cameraNode.simdOrientation * simd_quatf(angle: state.bank * 0.08, axis: [0, 0, 1])
+        let targetFov: CGFloat = boosting ? 80 : 70 + CGFloat(min(state.forwardSpeed / 80, 1)) * 5
+        fov += (targetFov - fov) * CGFloat(1 - exp(-3 * dt))
         cameraNode.camera?.fieldOfView = fov
 
         // Hintergrund-Elemente

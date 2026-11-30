@@ -98,6 +98,14 @@ final class EscapeGameController {
             break
         }
 
+        var input = self.input
+        #if DEBUG
+        // `-AstraAutopilot YES`: folgt dem sicheren Korridor (Kamera-/Balancing-Tests ohne Touch)
+        if UserDefaults.standard.bool(forKey: "AstraAutopilot") {
+            let lookAhead = -simulation.movement.state.forwardSpeed * 0.12
+            input = .target(simulation.spawner.corridorCenter(atZ: lookAhead))
+        }
+        #endif
         let events = simulation.step(deltaTime: dt, input: input)
         renderer.sync(simulation, deltaTime: dt)
         if !events.isEmpty {

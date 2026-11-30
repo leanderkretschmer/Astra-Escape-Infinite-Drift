@@ -45,6 +45,16 @@ final class HubSceneController {
     @ObservationIgnored private var colliders: [FloorRect] = []
     @ObservationIgnored private var alarmLight: SCNLight?
     @ObservationIgnored private var cameraDistance: Float = 3.2
+    /// Aktuell genutzter Abstand (nach Wand-Kollision, geglättet).
+    @ObservationIgnored private var currentDistance: Float = 3.2
+    /// Geglätteter Fokuspunkt (Kopf), damit die Kamera nicht ruckelt.
+    @ObservationIgnored private var focus = SIMD3<Float>(0, 1.6, 9.5)
+    /// Sekunden seit dem letzten manuellen Umsehen.
+    @ObservationIgnored private var timeSinceManualLook: Float = 10
+
+    static let defaultPitch: Float = -0.22
+    /// So lange nach einem Wischen dreht die Kamera nicht automatisch nach.
+    static let autoFollowDelay: Float = 0.8
 
     static let walkSpeed: Float = 3.2
     static let playerRadius: Float = 0.4
@@ -102,6 +112,11 @@ final class HubSceneController {
             heading = pose[2]
             pitch = pose[3]
         }
+        // `-AstraHubWalk "x,y"`: konstante Joystick-Eingabe (Auto-Follow-Kamera testen)
+        if let walk = defaults.string(forKey: "AstraHubWalk")?.split(separator: ",").compactMap({ Float(String($0)) }),
+           walk.count == 2 {
+            moveInput = SIMD2(walk[0], walk[1])
+        }
         if defaults.bool(forKey: "AstraHubFPV") { isFirstPerson = true; avatar.root.isHidden = true }
         #endif
 
@@ -111,6 +126,13 @@ final class HubSceneController {
 
     func start() { loop?.start() }
     func stop() { loop?.stop() }
+
+    /// Manuelles Umsehen (Wischen). Setzt die Auto-Follow-Pause zurück.
+    func look(yaw newYaw: Float, pitch newPitch: Float) {
+        yaw = newYaw
+        pitch = simd_clamp(newPitch, -1.1, 0.7)
+        timeSinceManualLook = 0
+    }
 
     // MARK: - Update
 
@@ -134,6 +156,8 @@ final class HubSceneController {
         // Leichtes Wippen (Magnetstiefel bei geringer Schwerkraft)
         avatar.body.position.y = 0.95 + sin(walkTime) * 0.035
 
+        timeSinceManualLook += dt
+        autoFollow(dt)
         updateCamera(dt)
         updateNearbyConsole()
 
@@ -173,21 +197,43 @@ final class HubSceneController {
         position = SIMD3(p.x, 0, p.y)
     }
 
+    /// Dreht die Kamera beim Laufen sanft hinter den Spieler und führt die Neigung
+    /// auf den Standardwert zurück – so reicht ein Daumen zum Steuern.
+    private func autoFollow(_ dt: Float) {
+        let moving = simd_length(moveInput)
+        guard !isFirstPerson, moving > 0.1, timeSinceManualLook > Self.autoFollowDelay else { return }
+        // Rückwärtslaufen (zur Kamera hin) nicht verfolgen, sonst dreht sich alles um 180°
+        guard moveInput.y > -0.35 else { return }
+        var delta = heading - yaw
+        while delta > .pi { delta -= 2 * .pi }
+        while delta < -.pi { delta += 2 * .pi }
+        guard abs(delta) < 2.4 else { return }
+        // Beim reinen Seitwärtslaufen nur langsam nachdrehen, sonst läuft man im Kreis
+        let forwardShare = max(0, moveInput.y) / moving
+        let rate = 2.2 * moving * (0.25 + 0.75 * forwardShare)
+        yaw += delta * (1 - exp(-rate * dt))
+        pitch += (Self.defaultPitch - pitch) * (1 - exp(-1.5 * dt))
+    }
+
     private func updateCamera(_ dt: Float) {
         pitch = simd_clamp(pitch, -1.1, 0.7)
         let head = position + SIMD3(0, 1.6, 0)
         if isFirstPerson {
+            focus = head
             cameraNode.simdPosition = head
             cameraNode.simdEulerAngles = SIMD3(pitch, yaw, 0)
             return
         }
 
+        // Fokus folgt dem Kopf leicht verzögert (glättet das Wippen), aber ohne Nachschleifen
+        focus = dt == 0 ? head : simd_mix(focus, head, SIMD3(repeating: 1 - exp(-18 * dt)))
         let direction = SIMD3<Float>(sin(yaw) * cos(pitch), -sin(pitch), cos(yaw) * cos(pitch))
-        var distance = cameraDistance
-        // Kamera-Kollision: nicht durch Wände, Regale oder Decke schieben
+
+        // Wand-Kollision: Raycast vom Kopf zur Wunschposition
+        var target = cameraDistance
         let hits = scene.rootNode.hitTestWithSegment(
-            from: SCNVector3(head),
-            to: SCNVector3(head + direction * (cameraDistance + 0.3)),
+            from: SCNVector3(focus),
+            to: SCNVector3(focus + direction * (cameraDistance + 0.3)),
             options: [
                 SCNHitTestOption.categoryBitMask.rawValue: StationBuilder.collisionCategory,
                 SCNHitTestOption.searchMode.rawValue: SCNHitTestSearchMode.closest.rawValue,
@@ -195,14 +241,21 @@ final class HubSceneController {
             ]
         )
         if let hit = hits.first {
-            distance = max(0.6, simd_distance(head, SIMD3(hit.worldCoordinates)) - 0.3)
+            target = max(0.5, simd_distance(focus, SIMD3(hit.worldCoordinates)) - 0.3)
         }
-        let desired = head + direction * distance
-        let blend: Float = dt == 0 ? 1 : min(1, dt * 14)
-        cameraNode.simdPosition = simd_mix(cameraNode.simdPosition, desired, SIMD3(repeating: blend))
-        cameraNode.simdLook(at: head)
+        // Heranziehen sofort (nie durch die Wand), Zurückfahren weich
+        if target < currentDistance || dt == 0 {
+            currentDistance = target
+        } else {
+            currentDistance += (target - currentDistance) * (1 - exp(-4 * dt))
+        }
+
+        // Position direkt aus Winkel + Abstand – kein Positions-Lerp, der durch Wände schneiden könnte
+        cameraNode.simdPosition = focus + direction * currentDistance
+        // Up-Vektor explizit, sonst übernimmt `simdLook(at:)` eine evtl. schon gekippte Ausrichtung
+        cameraNode.simdLook(at: focus + SIMD3(0, 0.1, 0), up: SIMD3(0, 1, 0), localFront: SIMD3(0, 0, -1))
         // Sehr nah an der Kamera: Modell ausblenden, statt hineinzuschauen
-        avatar.root.opacity = distance < 0.9 ? CGFloat(max(0.15, (distance - 0.6) / 0.3)) : 1
+        avatar.root.opacity = currentDistance < 0.9 ? CGFloat(max(0.1, (currentDistance - 0.5) / 0.4)) : 1
     }
 
     private func updateNearbyConsole() {
