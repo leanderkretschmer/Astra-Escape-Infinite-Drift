@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Bindable private var notifications = NotificationPreferences.shared
+    @State private var airlockSeen = UserDefaults.standard.bool(forKey: "astra.airlock.seen")
 
     var body: some View {
         @Bindable var coordinator = coordinator
@@ -66,12 +67,24 @@ struct SettingsView: View {
                     }
 
                     section("Station", symbol: "figure.walk") {
-                        Text("Über den Bildschirm gleiten: nach oben laufen, zur Seite drehen, nach unten rückwärts. Tippen auf eine Konsole oder den Boden: automatisch hinlaufen.")
-                            .font(.system(size: 13, design: .rounded))
-                            .foregroundStyle(Theme.textSecondary)
-                            .padding(16)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .panel()
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text("Über den Bildschirm gleiten: nach oben laufen, zur Seite drehen, nach unten rückwärts. Tippen auf eine Konsole oder den Boden: automatisch hinlaufen.")
+                                .font(.system(size: 13, design: .rounded))
+                                .foregroundStyle(Theme.textSecondary)
+                            Divider().overlay(Theme.line)
+                            toggleRow("Schleusen-Sequenz überspringbar",
+                                      detail: "Aus: Die Sequenz läuft beim nächsten Spacewalk wieder ganz ab",
+                                      symbol: "door.left.hand.open",
+                                      isOn: Binding(
+                                        get: { airlockSeen },
+                                        set: { newValue in
+                                            airlockSeen = newValue
+                                            UserDefaults.standard.set(newValue, forKey: "astra.airlock.seen")
+                                        }))
+                        }
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .panel()
                     }
 
                     section("Benachrichtigungen", symbol: "bell.badge.fill") {
