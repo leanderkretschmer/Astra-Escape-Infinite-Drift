@@ -1,6 +1,6 @@
-"""App-Icon für Astra Escape: Infinite Drift – in 2048 px gezeichnet, auf 1024 px verkleinert.
+"""Detailliertes App-Icon (alternatives Icon "AppIconDetailed") – in 2048 px gezeichnet, auf 1024 px verkleinert.
 
-Aufruf: python3 Tools/make_app_icon.py App/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+Aufruf: python3 Tools/make_app_icon_detailed.py App/Assets.xcassets/AppIconDetailed.appiconset/AppIconDetailed.png
 (benötigt Pillow)"""
 import math
 import random
