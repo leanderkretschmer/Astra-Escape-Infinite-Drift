@@ -1,10 +1,37 @@
 import UIKit
 import AstraCore
 
-/// Prozedural gezeichnete Texturen für das Stationsinnere (keine Asset-Dateien nötig).
-/// Alle Bilder werden einmalig erzeugt und gecached.
+/// Texturen für das Stationsinnere. Boden, Wände, Metall, Kiste und Luke sind KI-generierte,
+/// kachelbare JPEGs aus `App/Hub/Textures` (aufbereitet mit Tools/process_textures.py);
+/// fehlt eine Datei, wird die alte prozedurale Variante gezeichnet. Alle Bilder werden
+/// einmalig geladen bzw. erzeugt und gecached.
 @MainActor
 enum StationTextures {
+    // MARK: - Öffentliche Texturen (Namen/Typen stabil, StationBuilder hängt daran)
+
+    /// Dunkle Bodenplatten mit Lochblech-Feldern und orangen Fugenlinien (1 Kachel = 2 m).
+    static let floor: UIImage = BundledTexture.image("station_floor") ?? proceduralFloor
+    /// Helle, weiß-graue Wandpaneele mit orangen Akzenten (1 Kachel = 2 m).
+    static let wall: UIImage = BundledTexture.image("station_wall") ?? proceduralWall
+    /// Dunkles, gebürstetes Metall für Rahmen, Rippen und Gehäuse.
+    static let darkMetal: UIImage = BundledTexture.image("station_darkmetal") ?? proceduralDarkMetal
+    /// Gelbe Frachtkiste mit verstärkten Kanten und Beschriftung (eine Seite pro Bild).
+    static let crate: UIImage = BundledTexture.image("station_crate") ?? proceduralCrate
+    /// Wartungsluke mit Rohrleitungen, Griffen und Warnmarkierungen.
+    static let hatch: UIImage = BundledTexture.image("station_hatch") ?? proceduralHatch
+
+    // MARK: - Normal-Maps (neu, optional – nil, wenn die Datei fehlt)
+    // Aus der Albedo-Helligkeit abgeleitet; gleiche Kachelung wie die Albedo verwenden
+    // (z. B. `material.normal.contents = StationTextures.floorNormal`).
+
+    static let floorNormal: UIImage? = BundledTexture.image("station_floor_normal")
+    static let wallNormal: UIImage? = BundledTexture.image("station_wall_normal")
+    static let darkMetalNormal: UIImage? = BundledTexture.image("station_darkmetal_normal")
+    static let crateNormal: UIImage? = BundledTexture.image("station_crate_normal")
+    static let hatchNormal: UIImage? = BundledTexture.image("station_hatch_normal")
+
+    // MARK: - Prozedurale Fallbacks
+
     private static func render(_ size: CGFloat, _ draw: (CGContext, CGFloat) -> Void) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -14,7 +41,7 @@ enum StationTextures {
     }
 
     /// Dunkle, blaugrüne Bodenplatten mit Fugen, Schrauben und Lochgitter-Feldern (1 Kachel = 2 m).
-    static let floor: UIImage = render(512) { cg, s in
+    private static var proceduralFloor: UIImage { render(512) { cg, s in
         var rng = SplitMix64(seed: 11)
         UIColor(red: 0.09, green: 0.14, blue: 0.17, alpha: 1).setFill()
         cg.fill(CGRect(x: 0, y: 0, width: s, height: s))
@@ -63,10 +90,10 @@ enum StationTextures {
             cg.fill(CGRect(x: .random(in: 0..<s, using: &rng), y: .random(in: 0..<s, using: &rng),
                            width: .random(in: 2...30, using: &rng), height: .random(in: 1...3, using: &rng)))
         }
-    }
+    } }
 
     /// Helle Wandpaneele mit Fugen, Einlassungen und kleinen Beschriftungsfeldern (1 Kachel = 2 m).
-    static let wall: UIImage = render(512) { cg, s in
+    private static var proceduralWall: UIImage { render(512) { cg, s in
         var rng = SplitMix64(seed: 23)
         UIColor(red: 0.70, green: 0.72, blue: 0.72, alpha: 1).setFill()
         cg.fill(CGRect(x: 0, y: 0, width: s, height: s))
@@ -101,10 +128,10 @@ enum StationTextures {
         for y in rows.dropFirst().dropLast() {
             cg.fill(CGRect(x: 0, y: y * s - 2, width: s, height: 4))
         }
-    }
+    } }
 
     /// Dunkle Metalloberfläche für Rahmen, Rippen und Gehäuse.
-    static let darkMetal: UIImage = render(256) { cg, s in
+    private static var proceduralDarkMetal: UIImage { render(256) { cg, s in
         var rng = SplitMix64(seed: 5)
         UIColor(red: 0.20, green: 0.23, blue: 0.26, alpha: 1).setFill()
         cg.fill(CGRect(x: 0, y: 0, width: s, height: s))
@@ -116,10 +143,10 @@ enum StationTextures {
         UIColor(white: 0, alpha: 0.35).setStroke()
         cg.setLineWidth(3)
         cg.stroke(CGRect(x: 0, y: 0, width: s, height: s).insetBy(dx: 2, dy: 2))
-    }
+    } }
 
     /// Gelbe Transportkiste mit dunklen Kanten und Etikett.
-    static let crate: UIImage = render(256) { cg, s in
+    private static var proceduralCrate: UIImage { render(256) { cg, s in
         UIColor(red: 0.93, green: 0.72, blue: 0.12, alpha: 1).setFill()
         cg.fill(CGRect(x: 0, y: 0, width: s, height: s))
         UIColor(red: 0.18, green: 0.2, blue: 0.22, alpha: 1).setFill()
@@ -137,7 +164,7 @@ enum StationTextures {
         for k in 0..<3 {
             cg.fill(CGRect(x: s * 0.58, y: s * 0.42 + CGFloat(k) * 9, width: s * 0.22, height: 3))
         }
-    }
+    } }
 
     /// Gelb-schwarze Warnstreifen.
     static let hazard: UIImage = render(128) { cg, s in
@@ -156,7 +183,7 @@ enum StationTextures {
     }
 
     /// Beige Wartungsluke mit Leitungsmuster (wie die Bodenluke im Referenzbild).
-    static let hatch: UIImage = render(256) { cg, s in
+    private static var proceduralHatch: UIImage { render(256) { cg, s in
         var rng = SplitMix64(seed: 77)
         UIColor(red: 0.86, green: 0.80, blue: 0.68, alpha: 1).setFill()
         cg.fill(CGRect(x: 0, y: 0, width: s, height: s))
@@ -174,7 +201,7 @@ enum StationTextures {
         UIColor(white: 0.3, alpha: 0.7).setStroke()
         cg.setLineWidth(6)
         cg.stroke(CGRect(x: 0, y: 0, width: s, height: s).insetBy(dx: 10, dy: 10))
-    }
+    } }
 
     private static var screenCache: [String: UIImage] = [:]
 
