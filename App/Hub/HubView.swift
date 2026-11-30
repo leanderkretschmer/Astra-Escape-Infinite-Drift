@@ -1,42 +1,135 @@
-import SwiftUI
 import AstraCore
+import SwiftUI
 
+/// Hub-Bildschirm. Der `HubSceneController` wird beim ersten Erscheinen mit dem aktuellen
+/// Stationsausbau erzeugt (nicht im `init`, sonst würde jede Neuberechnung eine Station bauen).
 struct HubView: View {
     @Environment(GameCoordinator.self) private var coordinator
-    @State private var hub = HubSceneController()
+    @State private var hub: HubSceneController?
+
+    var body: some View {
+        ZStack {
+            if let hub {
+                HubContent(hub: hub)
+            } else {
+                Theme.void.ignoresSafeArea()
+            }
+        }
+        .onAppear {
+            if hub == nil {
+                coordinator.station.refresh()
+                hub = HubSceneController(layout: StationLayout(station: coordinator.station))
+            }
+        }
+    }
+}
+
+/// Sheets, die aus dem Hub geöffnet werden.
+enum HubSheet: Identifiable, Equatable {
+    case modules(StationModuleID?)
+    case missions
+    case spacewalk
+
+    var id: String {
+        switch self {
+        case .modules(let id): "modules.\(id?.rawValue ?? "all")"
+        case .missions: "missions"
+        case .spacewalk: "spacewalk"
+        }
+    }
+}
+
+private struct HubContent: View {
+    @Environment(GameCoordinator.self) private var coordinator
+    let hub: HubSceneController
     @State private var lookAnchor: (yaw: Float, pitch: Float)?
-    @State private var showsSpacewalkInfo = false
+    @State private var sheet: HubSheet?
+    @State private var badges: Set<HubConsole.Action> = []
+    @State private var toast: String?
+
+    private var station: StationManager { coordinator.station }
 
     var body: some View {
         @Bindable var coordinator = coordinator
         ZStack {
-            SceneKitView(scene: hub.scene, pointOfView: hub.cameraNode)
+            HubSceneView(hub: hub)
                 .ignoresSafeArea()
 
-            // Rechte Bildschirmhälfte: Kamera drehen
+            // Ganze Fläche: Wischen = Kamera drehen, Tippen = hinlaufen
             GeometryReader { proxy in
                 Color.clear
                     .contentShape(Rectangle())
                     .gesture(lookGesture(width: proxy.size.width))
+                    .simultaneousGesture(SpatialTapGesture().onEnded { value in
+                        hub.handleTap(at: value.location)
+                    })
             }
             .ignoresSafeArea()
 
             VStack(spacing: 0) {
                 topBar
+                HStack(alignment: .top) {
+                    StationMinimap(hub: hub, badges: badges)
+                    Spacer()
+                    constructionChip
+                }
+                .padding(.top, 10)
                 Spacer()
                 bottomControls
+                quickBar
+                    .padding(.top, 10)
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, 8)
+            .padding(.bottom, 4)
+
+            if let toast {
+                Text(toast)
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.textPrimary)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11)
+                    .panel(cornerRadius: 22)
+                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+            }
         }
-        .onAppear { hub.start() }
+        .animation(.snappy, value: toast)
+        .onAppear {
+            hub.start()
+            refresh()
+            applyDebugLaunchArguments()
+        }
         .onDisappear { hub.stop() }
-        .alert("Wartungsschleuse", isPresented: $showsSpacewalkInfo) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Spacewalks zur Hüllenreparatur und zum Asteroiden-Bergbau folgen in einem späteren Meilenstein. Leinenreichweite aktuell: \(Int(coordinator.upgrades.stationStats.tetherRange)) m.")
+        .task {
+            // Bauaufträge abschließen, Badges/Produktion aktualisieren
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                refresh()
+            }
+        }
+        .onChange(of: StationLayout(station: station)) { _, layout in
+            hub.rebuild(layout: layout)
+        }
+        .onChange(of: hub.lastArrival) { _, arrival in
+            guard let arrival, let console = hub.consoles.first(where: { $0.id == arrival.action }) else { return }
+            interact(with: console)
+        }
+        .sheet(item: $sheet) { sheet in
+            Group {
+                switch sheet {
+                case .modules(let id): StationModulesView(initial: id)
+                case .missions: MissionsView()
+                case .spacewalk: SpacewalkLaunchView()
+                }
+            }
+            .environment(coordinator)
+            .environment(\.hubActions, hubActions)
+            .presentationDragIndicator(.visible)
+            .presentationBackground(Theme.void)
+            .overlay { MockAdOverlay(ads: coordinator.ads) }
         }
     }
+
+    // MARK: Leisten
 
     private var topBar: some View {
         @Bindable var coordinator = coordinator
@@ -60,7 +153,7 @@ struct HubView: View {
                         Text(scheme.title).tag(scheme)
                     }
                 }
-                Toggle("Ego-Perspektive", isOn: $hub.isFirstPerson)
+                Toggle("Ego-Perspektive", isOn: Binding(get: { hub.isFirstPerson }, set: { hub.isFirstPerson = $0 }))
             } label: {
                 Image(systemName: "gearshape.fill")
                     .font(.system(size: 17, weight: .semibold))
@@ -71,6 +164,27 @@ struct HubView: View {
             .accessibilityLabel("Einstellungen")
         }
         .padding(.top, 8)
+    }
+
+    /// Laufender Bauauftrag als kleiner Chip (öffnet das Modul).
+    @ViewBuilder
+    private var constructionChip: some View {
+        if let job = station.construction {
+            Button {
+                sheet = .modules(job.module)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "hammer.fill")
+                    Text(StationFormat.duration(max(0, job.finishesAt.timeIntervalSince(station.now))))
+                        .font(.hud(13))
+                }
+                .foregroundStyle(Theme.credit)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 36)
+                .panel(cornerRadius: 18)
+            }
+            .accessibilityLabel("Bauauftrag \(StationCatalog.definition(job.module).title)")
+        }
     }
 
     private var bottomControls: some View {
@@ -85,43 +199,123 @@ struct HubView: View {
                         interact(with: console)
                     } label: {
                         Label(console.prompt, systemImage: console.symbol)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
                     .buttonStyle(console.isAvailable
                         ? HoloButtonStyle()
                         : HoloButtonStyle(tint: Theme.panelRaised, foreground: Theme.textSecondary))
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
                 } else {
-                    Text("Gehe zu einer Konsole")
+                    Text(hub.isAutoWalking ? "Unterwegs …" : "Tippe auf eine Konsole")
                         .font(.system(size: 13, weight: .medium, design: .rounded))
                         .foregroundStyle(Theme.textSecondary)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                         .panel(cornerRadius: 14)
                 }
-                Button {
-                    coordinator.startEscape()
-                } label: {
-                    Label("Schnellstart", systemImage: "bolt.fill")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(minHeight: 44)
-                }
-                .accessibilityHint("Startet den Escape-Run ohne zur Luftschleuse zu gehen")
             }
             .animation(.snappy, value: hub.nearbyConsole)
         }
     }
 
-    private func interact(with console: HubConsole) {
-        switch console.id {
-        case .upgrades: coordinator.openShop()
-        case .escape: coordinator.startEscape()
-        case .spacewalk: showsSpacewalkInfo = true
+    /// Schnellzugriff: alle Stationsfunktionen ohne Laufen erreichbar.
+    private var quickBar: some View {
+        HStack(spacing: 0) {
+            quickButton("Escape", "bolt.fill", tint: Theme.alert, badge: false) { coordinator.startEscape() }
+            quickButton("Upgrades", "cpu", badge: false) { coordinator.openShop() }
+            quickButton("Module", "square.grid.2x2.fill",
+                        badge: station.hasAnyCollectable || station.hasFreeMinigame || station.construction == nil && anyModuleAffordable) {
+                sheet = .modules(nil)
+            }
+            quickButton("Spacewalk", "figure.walk.motion", badge: station.spacewalksRemaining > 0) { sheet = .spacewalk }
+            quickButton("Missionen", "checklist", badge: station.hasClaimableMission) { sheet = .missions }
+        }
+        .padding(.vertical, 6)
+        .panel(cornerRadius: 22)
+    }
+
+    private var anyModuleAffordable: Bool {
+        StationModuleID.allCases.contains { station.canBuild($0) }
+    }
+
+    private func quickButton(_ title: String, _ symbol: String, tint: Color = Theme.accent, badge: Bool,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: symbol)
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(height: 24)
+                    .overlay(alignment: .topTrailing) {
+                        if badge { BadgeDot().offset(x: 8, y: -4) }
+                    }
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(badge ? "\(title), neu" : title)
+    }
+
+    // MARK: Aktionen
+
+    private var hubActions: HubActions {
+        HubActions(
+            startSpacewalk: { closeSheet { startSpacewalk() } },
+            openShop: { closeSheet { coordinator.openShop() } },
+            startEscape: { closeSheet { coordinator.startEscape() } },
+            openMissions: { closeSheet { sheet = .missions } },
+            openModule: { id in closeSheet { sheet = .modules(id) } }
+        )
+    }
+
+    private func closeSheet(then action: @escaping () -> Void) {
+        guard sheet != nil else { action(); return }
+        sheet = nil
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            action()
         }
     }
 
+    private func startSpacewalk() {
+        if !coordinator.startSpacewalk() {
+            Haptics.denied()
+            sheet = .spacewalk
+        }
+    }
+
+    private func interact(with console: HubConsole) {
+        hub.cancelRoute()
+        switch console.id {
+        case .upgrades: coordinator.openShop()
+        case .escape: coordinator.startEscape()
+        case .spacewalk: sheet = .spacewalk
+        case .module(let id): sheet = .modules(id)
+        }
+    }
+
+    private func refresh() {
+        station.refresh()
+        var newBadges: Set<HubConsole.Action> = []
+        for id in StationModuleID.allCases where station.hasCollectable(id) {
+            newBadges.insert(.module(id))
+        }
+        if station.playsRemaining(.reactorCalibration) > 0 { newBadges.insert(.module(.reactor)) }
+        if station.isBuilt(.observatory), station.playsRemaining(.sensorScan) > 0 { newBadges.insert(.module(.observatory)) }
+        if station.spacewalksRemaining > 0 { newBadges.insert(.spacewalk) }
+        if newBadges != badges { badges = newBadges }
+        hub.setBadges(newBadges)
+    }
+
     private func lookGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 4)
+        DragGesture(minimumDistance: 6)
             .onChanged { value in
                 let anchor = lookAnchor ?? (hub.yaw, hub.pitch)
                 lookAnchor = anchor
@@ -134,4 +328,41 @@ struct HubView: View {
             }
             .onEnded { _ in lookAnchor = nil }
     }
+
+    /// DEBUG: `-AstraStartSpacewalk`, `-AstraOpenModules [modul]`, `-AstraOpenMissions`, `-AstraOpenSpacewalk`,
+    /// `-AstraWalkToConsole <modul|upgrades|escape|spacewalk>`.
+    private func applyDebugLaunchArguments() {
+        #if DEBUG
+        guard !Self.didApplyDebugArguments else { return }
+        Self.didApplyDebugArguments = true
+        let arguments = ProcessInfo.processInfo.arguments
+        func value(after flag: String) -> String? {
+            guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1),
+                  !arguments[index + 1].hasPrefix("-") else { return nil }
+            return arguments[index + 1]
+        }
+        if arguments.contains("-AstraStartSpacewalk") {
+            if station.spacewalksRemaining == 0 { station.grantExtraSpacewalk() }
+            coordinator.startSpacewalk()
+        } else if arguments.contains("-AstraOpenModules") {
+            sheet = .modules(value(after: "-AstraOpenModules").flatMap(StationModuleID.init(rawValue:)))
+        } else if arguments.contains("-AstraOpenMissions") {
+            sheet = .missions
+        } else if arguments.contains("-AstraOpenSpacewalk") {
+            sheet = .spacewalk
+        } else if let target = value(after: "-AstraWalkToConsole") {
+            let action: HubConsole.Action? = switch target {
+            case "upgrades": .upgrades
+            case "escape": .escape
+            case "spacewalk": .spacewalk
+            default: StationModuleID(rawValue: target).map { .module($0) }
+            }
+            if let action { hub.walk(to: action) }
+        }
+        #endif
+    }
+
+    #if DEBUG
+    @MainActor private static var didApplyDebugArguments = false
+    #endif
 }

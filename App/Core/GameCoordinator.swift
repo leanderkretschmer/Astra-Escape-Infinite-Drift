@@ -22,6 +22,8 @@ final class GameCoordinator {
     enum Screen: Equatable {
         case hub
         case escape(runID: UUID)
+        /// Außeneinsatz an der Stationshülle (Plan liegt in `station.activeSpacewalk`).
+        case spacewalk(runID: UUID)
     }
 
     private(set) var screen: Screen = .hub
@@ -31,11 +33,14 @@ final class GameCoordinator {
     }
 
     let upgrades: UpgradeManager
+    /// Ausbaubare Station (Module, Minispiele, Spacewalks, Missionen).
+    let station: StationManager
     /// Werbung (Rewarded/Interstitial). Entwicklung: Mock mit Overlay; produktiv: AdMob.
     let ads = AdsManager()
 
     init(upgrades: UpgradeManager) {
         self.upgrades = upgrades
+        station = StationManager.live(upgrades: upgrades)
         controlScheme = ControlScheme(rawValue: UserDefaults.standard.string(forKey: "astra.controls") ?? "") ?? .drag
     }
 
@@ -55,6 +60,15 @@ final class GameCoordinator {
     /// Bucht die Ausbeute und liefert, ob es ein neuer Highscore ist.
     func finishRun(_ stats: RunStats) -> Bool {
         upgrades.record(run: stats)
+    }
+
+    /// Startet einen Spacewalk, sofern heute noch ein Ausflug frei ist.
+    @discardableResult
+    func startSpacewalk() -> Bool {
+        guard station.beginSpacewalk() != nil else { return false }
+        isShopOpen = false
+        screen = .spacewalk(runID: UUID())
+        return true
     }
 
     func returnToHub() {
