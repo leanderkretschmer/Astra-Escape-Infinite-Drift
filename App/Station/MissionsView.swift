@@ -37,7 +37,7 @@ struct MissionsView: View {
                                 Image(systemName: "lock.fill")
                                     .foregroundStyle(Theme.textSecondary)
                                 Text(station.isBuilt(.observatory)
-                                     ? "Observatorium ausbauen: +\(locked) Missionen"
+                                     ? "Observatorium ausbauen: +\(locked) \(locked == 1 ? "Mission" : "Missionen")"
                                      : "Observatorium bauen: bis zu \(locked) weitere Missionen und +20 % Belohnung")
                                     .font(.system(size: 14, weight: .medium, design: .rounded))
                                     .foregroundStyle(Theme.textSecondary)

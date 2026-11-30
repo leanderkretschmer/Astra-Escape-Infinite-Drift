@@ -63,7 +63,7 @@ struct MinigameContainer: View {
                 .transition(.opacity)
             case .result(let quality, let reward):
                 Spacer()
-                Text(quality >= 0.99 ? "Perfekt!" : (quality >= 0.5 ? "Gut gemacht" : "Geschafft"))
+                Text(quality >= 0.99 ? "Perfekt!" : (quality >= 0.5 ? "Gut gemacht" : (quality > 0 ? "Geschafft" : "Kein Treffer")))
                     .font(.system(size: 34, weight: .heavy, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)
                 Text("Genauigkeit \(Int((quality * 100).rounded())) %")
@@ -84,6 +84,13 @@ struct MinigameContainer: View {
         .padding(.vertical, 12)
         .background(StationBackground().ignoresSafeArea())
         .interactiveDismissDisabled(phase == .playing)
+        .onAppear {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-AstraMinigameAutostart"), coordinator.station.startMinigame(game) {
+                phase = .playing
+            }
+            #endif
+        }
     }
 
     private var instructions: String {

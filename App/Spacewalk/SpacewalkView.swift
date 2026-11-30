@@ -98,7 +98,7 @@ private struct SpacewalkContent: View {
                         .panel(cornerRadius: 22)
                 }
             }
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 taskChip(symbol: "wrench.and.screwdriver.fill", text: "\(controller.repairs)/\(controller.damageTotal)",
                          done: controller.repairs == controller.damageTotal)
                 taskChip(symbol: "circle.hexagongrid.fill", text: "\(controller.asteroidsMined)/\(controller.asteroidTotal)",
@@ -145,6 +145,8 @@ private struct SpacewalkContent: View {
             Image(systemName: "link")
             Text("\(Int((fraction * controller.plan.tetherRange).rounded()))/\(Int(controller.plan.tetherRange)) m")
                 .font(.hud(13))
+                .lineLimit(1)
+                .fixedSize()
         }
         .foregroundStyle(tense ? Theme.alert : Theme.textPrimary)
         .padding(.horizontal, 10)
@@ -238,6 +240,7 @@ private struct SpacewalkContent: View {
                 Text(outcome.reason == .oxygen ? "Sauerstoff aufgebraucht" : "Spacewalk beendet")
                     .font(.system(size: 28, weight: .heavy, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)
+                    .multilineTextAlignment(.center)
                 Text(outcome.reason == .oxygen ? "Die Leine hat dich sicher zur Luke zurückgezogen." : "Zurück in der Wartungsschleuse.")
                     .font(.system(size: 15, design: .rounded))
                     .foregroundStyle(Theme.textSecondary)
@@ -259,7 +262,7 @@ private struct SpacewalkContent: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(HoloButtonStyle(tint: Theme.panelRaised, foreground: Theme.textPrimary))
-                Text("Heute noch \(coordinator.station.spacewalksRemaining) Ausflüge")
+                Text(coordinator.station.spacewalksRemaining == 1 ? "Heute noch 1 Ausflug" : "Heute noch \(coordinator.station.spacewalksRemaining) Ausflüge")
                     .font(.hud(13))
                     .foregroundStyle(Theme.textSecondary)
             }

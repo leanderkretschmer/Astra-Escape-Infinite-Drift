@@ -29,12 +29,14 @@ enum HubSheet: Identifiable, Equatable {
     case modules(StationModuleID?)
     case missions
     case spacewalk
+    case minigame(MinigameID)
 
     var id: String {
         switch self {
         case .modules(let id): "modules.\(id?.rawValue ?? "all")"
         case .missions: "missions"
         case .spacewalk: "spacewalk"
+        case .minigame(let game): "minigame.\(game.rawValue)"
         }
     }
 }
@@ -119,6 +121,7 @@ private struct HubContent: View {
                 case .modules(let id): StationModulesView(initial: id)
                 case .missions: MissionsView()
                 case .spacewalk: SpacewalkLaunchView()
+                case .minigame(let game): MinigameContainer(game: game)
                 }
             }
             .environment(coordinator)
@@ -330,6 +333,7 @@ private struct HubContent: View {
     }
 
     /// DEBUG: `-AstraStartSpacewalk`, `-AstraOpenModules [modul]`, `-AstraOpenMissions`, `-AstraOpenSpacewalk`,
+    /// `-AstraOpenMinigame <reactorCalibration|sensorScan>` (mit `-AstraMinigameAutostart` direkt ins Spiel),
     /// `-AstraWalkToConsole <modul|upgrades|escape|spacewalk>`.
     private func applyDebugLaunchArguments() {
         #if DEBUG
@@ -348,6 +352,8 @@ private struct HubContent: View {
             sheet = .modules(value(after: "-AstraOpenModules").flatMap(StationModuleID.init(rawValue:)))
         } else if arguments.contains("-AstraOpenMissions") {
             sheet = .missions
+        } else if let game = value(after: "-AstraOpenMinigame").flatMap(MinigameID.init(rawValue:)) {
+            sheet = .minigame(game)
         } else if arguments.contains("-AstraOpenSpacewalk") {
             sheet = .spacewalk
         } else if let target = value(after: "-AstraWalkToConsole") {

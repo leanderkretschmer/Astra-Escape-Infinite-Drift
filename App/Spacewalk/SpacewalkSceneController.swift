@@ -71,6 +71,7 @@ final class SpacewalkSceneController {
     @ObservationIgnored private let toolSparks = SCNNode()
     @ObservationIgnored private var uiTimer: Float = 0
     @ObservationIgnored private var currentDistance: Float = 4.5
+    @ObservationIgnored private var markers: [SCNNode] = []
 
     private struct DamageSpot {
         let position: SIMD3<Float>
@@ -138,6 +139,19 @@ final class SpacewalkSceneController {
         cameraNode.camera = camera
         scene.rootNode.addChildNode(cameraNode)
 
+        #if DEBUG
+        // `-AstraSpacewalkDemo`: direkt an die erste Schadstelle, Reparatur läuft (Screenshots)
+        // `-AstraSpacewalkShortO2`: nur 6 s Sauerstoff (Ergebnis-Screen testen)
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-AstraSpacewalkDemo"), let damage = damages.first {
+            position = damage.position + damage.normal * 1.2 + SIMD3(0, 0, 0.6)
+            yaw = 0.5
+            pitch = -0.55
+            isHolding = true
+        }
+        if arguments.contains("-AstraSpacewalkShortO2") { oxygenRemaining = 6 }
+        #endif
+
         loop = FrameLoop { [weak self] dt in self?.frame(dt) }
         frame(0)
     }
@@ -163,11 +177,6 @@ final class SpacewalkSceneController {
         sun.light?.type = .directional
         sun.light?.intensity = 1600
         sun.light?.color = UIColor(red: 1, green: 0.96, blue: 0.9, alpha: 1)
-        sun.light?.castsShadow = true
-        sun.light?.shadowMode = .deferred
-        sun.light?.shadowColor = UIColor(white: 0, alpha: 0.7)
-        sun.light?.orthographicScale = 30
-        sun.light?.shadowMapSize = CGSize(width: 2048, height: 2048)
         sun.simdPosition = [20, 30, 10]
         sun.simdLook(at: .zero, up: SIMD3(0, 1, 0), localFront: SIMD3(0, 0, -1))
         scene.rootNode.addChildNode(sun)
@@ -311,6 +320,7 @@ final class SpacewalkSceneController {
         let bob = SCNAction.moveBy(x: 0, y: 0.12, z: 0, duration: 1.1)
         bob.timingMode = .easeInEaseOut
         node.runAction(.repeatForever(.sequence([bob, bob.reversed()])))
+        markers.append(node)
         return node
     }
 
@@ -371,6 +381,12 @@ final class SpacewalkSceneController {
         updateTargets(dt)
         updateTetherVisual()
         updateCamera(dt)
+        // Marker wachsen mit der Entfernung (bleiben auf dem Bildschirm etwa gleich groß)
+        let camera = cameraNode.simdPosition
+        for marker in markers where marker.parent != nil {
+            let scale = simd_clamp(simd_distance(camera, marker.simdPosition) / 7, 1, 5)
+            marker.simdScale = SIMD3(repeating: scale)
+        }
 
         oxygenRemaining = max(0, oxygenRemaining - TimeInterval(dt))
         uiTimer += dt
