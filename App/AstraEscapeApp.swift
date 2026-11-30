@@ -17,6 +17,7 @@ struct AstraEscapeApp: App {
 
 struct RootView: View {
     @Environment(GameCoordinator.self) private var coordinator
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         @Bindable var coordinator = coordinator
@@ -45,7 +46,17 @@ struct RootView: View {
                 .statusBarHidden()
                 .overlay { MockAdOverlay(ads: coordinator.ads) }
         }
+        // Stationsnotfälle: Banner auf allen Screens
+        .overlay { IncidentBannerOverlay() }
         .overlay { MockAdOverlay(ads: coordinator.ads) }
+        .onChange(of: scenePhase) { _, phase in
+            // Lokale Benachrichtigungen planen (Hintergrund) bzw. abgleichen (Rückkehr)
+            switch phase {
+            case .background: Task { await LocalNotificationScheduler.scheduleForBackground(station: coordinator.station) }
+            case .active: Task { await LocalNotificationScheduler.syncOnForeground(station: coordinator.station) }
+            default: break
+            }
+        }
         .onAppear {
             Haptics.prepare()
             applyDebugLaunchArguments()

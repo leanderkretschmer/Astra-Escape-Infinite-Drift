@@ -7,6 +7,7 @@ extension StationManager {
     /// DEBUG-Startargumente:
     /// * `-AstraResetStation` – Stationsstand löschen
     /// * `-AstraUnlockAllModules [Stufe]` – alle Module sofort auf Stufe (Standard 1)
+    /// * `-AstraNoIncidents` – keine zufälligen Notfälle (UI-Tests), offene werden verworfen
     static func live(upgrades: UpgradeManager) -> StationManager {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
@@ -20,7 +21,13 @@ extension StationManager {
             let level = arguments.indices.contains(index + 1) ? Int(arguments[index + 1]) ?? 1 : 1
             manager.debugSetAllModules(level: level)
         }
+        if arguments.contains("-AstraNoIncidents") {
+            for incident in manager.incidents { manager.resolveIncident(incident.id) }
+            return manager
+        }
         #endif
+        // Stationsnotfälle in Echtzeit
+        manager.incidentsEnabled = true
         return manager
     }
 }
@@ -167,6 +174,8 @@ struct StationBackground: View {
 /// Aktionen, die Stations-Sheets im Hub auslösen (schließen das Sheet zuerst).
 struct HubActions {
     var startSpacewalk: () -> Void = {}
+    /// Notfall-Spacewalk zu einem Hüllenbruch (ID).
+    var startIncidentSpacewalk: (Int) -> Void = { _ in }
     var openShop: () -> Void = {}
     var startEscape: () -> Void = {}
     var openMissions: () -> Void = {}

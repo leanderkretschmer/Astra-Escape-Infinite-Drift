@@ -37,3 +37,11 @@ SFX als CAF (16 Bit PCM, 44,1 kHz), Musik als AAC/M4A.
 | `countdown_go.caf` | `confirmation_001.ogg` | Interface Sounds | Kenney (kenney.nl) | <https://kenney.nl/assets/interface-sounds> | CC0 |
 | `launch.caf` | `thrusterFire_000.ogg` (gekürzt) | Sci-Fi Sounds | Kenney (kenney.nl) | <https://kenney.nl/assets/sci-fi-sounds> | CC0 |
 | `boost.caf` | `phaserUp4.ogg` | Digital Audio | Kenney (kenney.nl) | <https://kenney.nl/assets/digital-audio> | CC0 |
+| `airlock_door_open.caf` | `doorOpen_001.ogg` | Sci-Fi Sounds | Kenney (kenney.nl) | <https://kenney.nl/assets/sci-fi-sounds> | CC0 |
+| `airlock_door_close.caf` | `doorClose_001.ogg` | Sci-Fi Sounds | Kenney (kenney.nl) | <https://kenney.nl/assets/sci-fi-sounds> | CC0 |
+| `airlock_hiss.caf` | `thrusterFire_001.ogg` (Hochpass 1,2 kHz, auf 1,9 s gekürzt, Ein-/Ausblendung) | Sci-Fi Sounds | Kenney (kenney.nl) | <https://kenney.nl/assets/sci-fi-sounds> | CC0 |
+| `asteroid_impact.caf` | `lowFrequency_explosion_000.ogg` | Sci-Fi Sounds | Kenney (kenney.nl) | <https://kenney.nl/assets/sci-fi-sounds> | CC0 |
+| `station_alarm.caf` | Eigenes Signal (Zweiton 660/880 Hz, mit `ffmpeg` synthetisiert) | – | Projekt | – | CC0 |
+
+Sci-Fi-Sounds-Pack (1.0) für die Schleusen-/Notfall-Sounds am 30.11.2026 erneut von kenney.nl geladen,
+Lizenz laut beiliegender `License.txt`: „Creative Commons Zero, CC0“.

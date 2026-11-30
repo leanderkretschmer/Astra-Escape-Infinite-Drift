@@ -16,6 +16,12 @@ enum SoundEvent: String, CaseIterable, Sendable {
     case countdownGo = "countdown_go"
     case launch
     case boost
+    // Station: Luftschleuse und Notfälle
+    case airlockDoorOpen = "airlock_door_open"
+    case airlockDoorClose = "airlock_door_close"
+    case airlockHiss = "airlock_hiss"
+    case asteroidImpact = "asteroid_impact"
+    case stationAlarm = "station_alarm"
 
     /// Grundlautstärke relativ zur SFX-Lautstärke (Dateien sind bereits grob angeglichen).
     var baseVolume: Float {
@@ -25,6 +31,9 @@ enum SoundEvent: String, CaseIterable, Sendable {
         case .uiTap, .countdownTick: 0.6
         case .crash: 1.0
         case .launch: 0.8
+        case .airlockHiss: 0.7
+        case .stationAlarm: 0.55
+        case .asteroidImpact: 1.0
         default: 0.8
         }
     }
@@ -68,15 +77,13 @@ enum MusicTrack: String, CaseIterable, Sendable {
 }
 
 extension MusicTrack {
-    /// Passender Track je Screen. `@unknown default` hält das robust, falls weitere Screens
-    /// (z. B. `.spacewalk`) hinzukommen: Diese werden über ihren Namen erkannt, sonst läuft die Hub-Musik.
+    /// Passender Track je Screen.
     @MainActor
     init(for screen: GameCoordinator.Screen) {
         switch screen {
         case .hub: self = .hub
         case .escape: self = .escape
-        @unknown default:
-            self = String(describing: screen).hasPrefix("spacewalk") ? .spacewalk : .hub
+        case .spacewalk: self = .spacewalk
         }
     }
 }

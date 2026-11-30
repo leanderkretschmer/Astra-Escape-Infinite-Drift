@@ -39,6 +39,16 @@ public final class StationManager {
     /// Zeitpunkt des letzten `refresh()` – Views mit Produktion/Countdown hängen daran.
     public private(set) var now: Date
 
+    /// Notfälle (Planer-Zustand inkl. offener Notfälle).
+    public private(set) var incidentState = IncidentState(seed: 0)
+    /// Offene Notfälle, älteste zuerst.
+    public var incidents: [StationIncident] { incidentState.open }
+    /// Erzeugt der Planer neue Notfälle? (Produktiv an, in Tests nur bei Bedarf.)
+    @ObservationIgnored public var incidentsEnabled = false {
+        didSet { if incidentsEnabled != oldValue { refresh() } }
+    }
+    @ObservationIgnored public var incidentRules = IncidentRules.standard
+
     private var banks: [StationModuleID: ProductionBank] = [:]
     private var ledger = DailyLedger()
     private var spacewalkCounter = 0
@@ -68,6 +78,7 @@ public final class StationManager {
         ledger = save.ledger
         missions = save.missions
         spacewalkCounter = save.spacewalkCounter
+        incidentState = save.incidents ?? IncidentState(seed: UInt64(max(0, clock().timeIntervalSince1970)))
         refresh()
     }
 
@@ -93,7 +104,79 @@ public final class StationManager {
             missions = MissionGenerator.generate(daySeed: Self.daySeed(current, calendar: calendar), built: builtModules)
             changed = true
         }
+        if incidentsEnabled, advanceIncidents(to: current) { changed = true }
         if changed { persist() }
+    }
+
+    // MARK: - Notfälle
+
+    /// Plant/erzeugt fällige Notfälle. Produktion wird vor jedem neuen Notfall abgerechnet,
+    /// damit der Abzug erst ab dem Einschlag gilt.
+    private func advanceIncidents(to date: Date) -> Bool {
+        var copy = incidentState
+        let previousNext = copy.nextAt
+        let created = IncidentPlanner.advance(&copy, now: date, built: builtModules, rules: incidentRules)
+        guard !created.isEmpty || copy.nextAt != previousNext else { return false }
+        for incident in created {
+            settleAllBanks(at: incident.startedAt)
+            incidentState.open.append(incident)
+        }
+        incidentState.serial = copy.serial
+        incidentState.nextAt = copy.nextAt
+        return true
+    }
+
+    public func incident(_ id: Int) -> StationIncident? { incidentState.open.first { $0.id == id } }
+
+    /// Behebt einen Notfall und bucht die kleine Belohnung.
+    @discardableResult
+    public func resolveIncident(_ id: Int) -> Price? {
+        guard let reward = removeIncident(id) else { return nil }
+        upgrades.deposit(credits: reward.credits, scrap: reward.scrap)
+        persist()
+        return reward
+    }
+
+    /// Entfernt den Notfall (Produktion bis jetzt mit Abzug abgerechnet) und liefert die Belohnung.
+    private func removeIncident(_ id: Int) -> Price? {
+        guard let index = incidentState.open.firstIndex(where: { $0.id == id }) else { return nil }
+        settleAllBanks(at: clock())
+        let incident = incidentState.open.remove(at: index)
+        return IncidentRules.reward(incident.kind)
+    }
+
+    /// Die nächsten geplanten Notfälle (für lokale Benachrichtigungen).
+    public func incidentForecast(limit: Int = 3) -> [StationIncident] {
+        guard incidentsEnabled else { return [] }
+        return IncidentPlanner.forecast(incidentState, built: builtModules, limit: limit, rules: incidentRules)
+    }
+
+    /// Debug/UI-Tests: löst sofort einen Notfall der Art aus.
+    @discardableResult
+    public func triggerIncident(_ kind: IncidentKind, site: IncidentSite? = nil) -> StationIncident? {
+        refresh()
+        settleAllBanks(at: clock())
+        guard let incident = IncidentPlanner.trigger(kind, in: &incidentState, now: clock(), built: builtModules,
+                                                     site: site) else { return nil }
+        persist()
+        return incident
+    }
+
+    // MARK: - Zeitpunkte für Benachrichtigungen
+
+    /// Wann das Lager des Moduls voll ist (`nil` = keine Produktion oder schon voll).
+    public func storageFullDate(_ id: StationModuleID) -> Date? {
+        guard let spec = production(of: id), spec.perHour > 0, banks[id] != nil else { return nil }
+        let current = clock()
+        let missing = spec.capacity - pending(id, at: current)
+        guard missing > 0.0001 else { return nil }
+        return current.addingTimeInterval(missing / spec.perHour * 3600)
+    }
+
+    /// Beginn des nächsten Tages (neue Missionen, Minispiele, Spacewalks).
+    public var nextDayStart: Date {
+        let start = calendar.startOfDay(for: clock())
+        return calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400)
     }
 
     static func dayKey(_ date: Date, calendar: Calendar) -> String {
@@ -190,9 +273,11 @@ public final class StationManager {
     /// Wirksame Produktion (inkl. Reaktor-Bonus).
     public func production(of id: StationModuleID) -> ProductionSpec? {
         guard let base = StationCatalog.production(id, level: level(of: id)) else { return nil }
-        return ProductionSpec(resource: base.resource,
-                              perHour: base.perHour * StationCatalog.reactorBoost(level: level(of: .reactor)),
-                              capHours: base.capHours)
+        // Kapazität bleibt bei Notfällen gleich (capHours bezieht sich auf die Grundproduktion)
+        let boosted = base.perHour * StationCatalog.reactorBoost(level: level(of: .reactor))
+        let factor = IncidentRules.productionFactor(for: id, open: incidentState.open)
+        guard factor < 1 else { return ProductionSpec(resource: base.resource, perHour: boosted, capHours: base.capHours) }
+        return ProductionSpec(resource: base.resource, perHour: boosted * factor, capHours: base.capHours / factor)
     }
 
     /// Bisher angesammelte, noch nicht eingesammelte Menge.
@@ -367,12 +452,35 @@ public final class StationManager {
         return plan
     }
 
-    /// Beendet den Spacewalk und bucht die Ausbeute.
+    /// Notfall-Einsatz zum Hüllenbruch: kostet keinen Tagesausflug (Reparatur muss immer möglich sein).
+    public func beginIncidentSpacewalk(_ incidentID: Int) -> SpacewalkPlan? {
+        refresh()
+        guard let incident = incident(incidentID), incident.kind == .hullBreach else { return nil }
+        spacewalkCounter += 1
+        let seed = Self.daySeed(now, calendar: calendar) &* 1_000 &+ UInt64(spacewalkCounter)
+        let base = SpacewalkRules.plan(seed: seed, oxygen: spacewalkOxygen, stats: upgrades.stationStats,
+                                       hangarLevel: level(of: .hangar))
+        var plan = SpacewalkPlan(seed: base.seed, damageCount: 1, asteroidYields: Array(base.asteroidYields.prefix(2)),
+                                 oxygen: base.oxygen, tetherRange: base.tetherRange,
+                                 repairSpeedMultiplier: base.repairSpeedMultiplier, scrapMultiplier: base.scrapMultiplier)
+        plan.incidentID = incident.id
+        plan.breachSite = incident.site
+        activeSpacewalk = plan
+        persist()
+        return plan
+    }
+
+    /// Beendet den Spacewalk und bucht die Ausbeute. `breachRepaired`: Einschlagstelle des
+    /// Notfall-Einsatzes geflickt → Notfall gilt als behoben (Belohnung zusätzlich).
     @discardableResult
-    public func finishSpacewalk(repairs: Int, ore: Int, asteroidsMined: Int) -> Price {
+    public func finishSpacewalk(repairs: Int, ore: Int, asteroidsMined: Int, breachRepaired: Bool = false) -> Price {
         guard let plan = activeSpacewalk else { return Price() }
         activeSpacewalk = nil
-        let reward = SpacewalkRules.reward(repairs: repairs, ore: ore, scrapMultiplier: plan.scrapMultiplier)
+        var reward = SpacewalkRules.reward(repairs: repairs, ore: ore, scrapMultiplier: plan.scrapMultiplier)
+        if breachRepaired, let id = plan.incidentID, let bonus = removeIncident(id) {
+            reward.credits += bonus.credits
+            reward.scrap += bonus.scrap
+        }
         upgrades.deposit(credits: reward.credits, scrap: reward.scrap)
         record(.spacewalk)
         if repairs > 0 { record(.repairs(repairs)) }
@@ -460,6 +568,7 @@ public final class StationManager {
         save.ledger = ledger
         save.missions = missions
         save.spacewalkCounter = spacewalkCounter
+        save.incidents = incidentState
         store.save(save)
     }
 }

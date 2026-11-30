@@ -11,7 +11,8 @@ swift test                      # Spiellogik-Tests (läuft auf dem Mac, ohne Sim
 
 Debug-Startargumente (Scheme → Run → Arguments), Auswahl: `-AstraStartEscape`, `-AstraAutopilot YES`,
 `-AstraOpenShop`, `-AstraDemoWallet`, `-AstraStartSpacewalk`, `-AstraUnlockAllModules [Stufe]`, `-AstraOpenModules`,
-`-AstraOpenMissions`, `-AstraOpenMinigame reactorCalibration|sensorScan`, `-AstraHubPose "x,z,yaw,pitch"`.
+`-AstraOpenMissions`, `-AstraOpenMinigame reactorCalibration|sensorScan`, `-AstraHubPose "x,z,yaw,pitch"`,
+`-AstraIncident bug|wires|component|asteroid` (+ `-AstraIncidentSite <Ort>`), `-AstraNoIncidents`, `-AstraAirlockSkippable`.
 
 ## Spielinhalte (Stand)
 
@@ -19,7 +20,13 @@ Debug-Startargumente (Scheme → Run → Arguments), Auswahl: `-AstraStartEscape
   (Schild, ×2, EMP, Boost), Weiterfliegen per Werbung/Schrott, Credits verdoppeln
 - **Station (Hub):** begehbarer Korridor, Tap-to-Walk, Schnellzugriff, Minikarte, 5 ausbaubare Module
   (Hydroponik, Hangar/EVA, Werkstatt, Reaktor, Observatorium) mit Echtzeit-Bau und passiver Produktion
-- **Spacewalk:** Hüllenschäden reparieren, Asteroiden abbauen, Halteleine + Sauerstoff, Tageslimit
+- **Stationsnotfälle:** zufällig in Echtzeit (15–45 Min., max. 3 offen, Offline-Nachholen gedeckelt): Systemfehler
+  (Codezeile finden), Kabelschaden (Kabel verbinden), defektes Bauteil (Modul tauschen), Asteroideneinschlag
+  (Hüllenbruch → Notfall-Spacewalk). 3D-Marker am Ort, Banner mit „hinlaufen“, lokale Push-Benachrichtigungen
+  (auch Lager voll, Bau fertig, neue Missionen); offene Notfälle bremsen die Produktion
+- **Spacewalk:** über die EVA-Schleuse (Kammer mit Innen-/Außentür, Kamerafahrt mit Druckausgleich, nach dem
+  ersten Mal überspringbar). Steuerung wie im Hub: Gleiten = schweben/drehen, Auf/Ab-Knöpfe, Höhenassistent;
+  Hüllenschäden reparieren (Halten), Asteroiden abbauen, Halteleine + Sauerstoff, Tageslimit (Notfälle zählen nicht)
 - **Minispiele:** Reaktor-Kalibrierung, Sensor-Scan; **tägliche Missionen** (auch für Escape-Runs)
 - **Wirtschaft:** ~100–150 Credits pro typischem Run, Upgrades bis Stufe 10, Module 2.000–31.500 Credits
 - **Werbung (vorbereitet):** `docs/Ads.md`; Ideen für Retention/Monetarisierung: `docs/Retention-und-Monetarisierung.md`

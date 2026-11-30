@@ -48,6 +48,7 @@ final class StationExteriorBuilder {
         buildModules()
         buildSolarArrays()
         buildDetails()
+        buildEVAChamber()
         let flat = staticRoot.flattenedClone()
         flat.enumerateHierarchy { node, _ in node.categoryBitMask = Self.hullCategory | 1 }
         root.addChildNode(flat)
@@ -219,6 +220,51 @@ final class StationExteriorBuilder {
         for z in stride(from: Float(-8), through: 10, by: 3) {
             add(SCNBox(width: 0.06, height: 0.06, length: 1.0, chamferRadius: 0.02), material: yellowRail, at: [0.9, top + 0.12, z])
         }
+    }
+
+    // MARK: EVA-Schleuse (gleiche Weltkoordinaten wie innen, Außentür nach −X)
+
+    private func buildEVAChamber() {
+        let zr = EVAAirlock.chamberZ
+        let z = EVAAirlock.doorZ
+        let half = EVAAirlock.doorHalfWidth
+        let doorH = EVAAirlock.doorHeight
+        let x0: Float = -4.1, x1 = EVAAirlock.outerX - 0.1
+        let center = SIMD3<Float>((x0 + x1) / 2, (EVAAirlock.height + 0.1) / 2 - 0.05, (zr.lowerBound + zr.upperBound) / 2)
+        let size = SIMD3<Float>(x0 - x1, EVAAirlock.height + 0.3, zr.upperBound - zr.lowerBound + 0.3)
+        // Kammerblock ohne Vorderseite: Decke, Boden, Seiten, Rückseite zur Hülle
+        add(SCNBox(width: CGFloat(size.x), height: 0.15, length: CGFloat(size.z), chamferRadius: 0.05), material: hullWhite,
+            at: center + [0, size.y / 2, 0])
+        add(SCNBox(width: CGFloat(size.x), height: 0.15, length: CGFloat(size.z), chamferRadius: 0.05), material: hullWhite,
+            at: center - [0, size.y / 2, 0])
+        for dz: Float in [-1, 1] {
+            add(SCNBox(width: CGFloat(size.x), height: CGFloat(size.y), length: 0.15, chamferRadius: 0.05), material: hullWhite,
+                at: center + [0, 0, dz * size.z / 2])
+        }
+        // Stirnseite mit Türöffnung
+        let faceX = x1
+        for piece in [(zr.lowerBound - 0.15)...(z - half), (z + half)...(zr.upperBound + 0.15)] {
+            add(SCNBox(width: 0.15, height: CGFloat(size.y), length: CGFloat(piece.upperBound - piece.lowerBound), chamferRadius: 0.03),
+                material: hullWhite, at: [faceX, center.y, (piece.lowerBound + piece.upperBound) / 2])
+        }
+        let lintelH = center.y + size.y / 2 - doorH
+        add(SCNBox(width: 0.15, height: CGFloat(lintelH), length: CGFloat(half * 2), chamferRadius: 0.02), material: hullWhite,
+            at: [faceX, doorH + lintelH / 2, z])
+        // Orangefarbener Türrahmen + Warnlampe
+        for dz: Float in [-1, 1] {
+            add(SCNBox(width: 0.22, height: CGFloat(doorH), length: 0.12, chamferRadius: 0.02), material: orange,
+                at: [faceX - 0.03, doorH / 2, z + dz * (half + 0.06)])
+        }
+        add(SCNBox(width: 0.22, height: 0.14, length: CGFloat(half * 2 + 0.24), chamferRadius: 0.02), material: orange,
+            at: [faceX - 0.03, doorH + 0.07, z])
+        add(SCNBox(width: 0.08, height: 0.08, length: 0.5, chamferRadius: 0.02),
+            material: emissive(UIColor(red: 1, green: 0.25, blue: 0.15, alpha: 1)), at: [faceX - 0.1, doorH + 0.25, z])
+        // Dunkles Kammerinneres mit rotem Notlicht
+        add(SCNBox(width: 0.05, height: CGFloat(doorH), length: CGFloat(half * 2), chamferRadius: 0),
+            material: emissive(UIColor(red: 0.16, green: 0.03, blue: 0.03, alpha: 1)), at: [x0 - 0.3, doorH / 2, z])
+        // Haltegriff neben der Tür (Leinenanker)
+        add(SCNCylinder(radius: 0.05, height: 0.9), material: yellowRail, at: [faceX - 0.12, 1.3, z + half + 0.35])
+        boxes.append((center - size / 2, center + size / 2))
     }
 
     // MARK: Helfer

@@ -1,8 +1,8 @@
 import AstraCore
 import SwiftUI
 
-/// Spacewalk-Bildschirm: 3D-Szene, HUD (Sauerstoff, Leine, Aufgaben), Joystick, Halten-Knopf
-/// und Ergebnis mit „Ausbeute verdoppeln“.
+/// Spacewalk-Bildschirm: 3D-Szene, HUD (Sauerstoff, Leine, Aufgaben, Zielrichtung),
+/// Gleit-Steuerung wie im Hub, Höhen-Knöpfe, Halten-Knopf und Ergebnis.
 struct SpacewalkView: View {
     @Environment(GameCoordinator.self) private var coordinator
     @State private var controller: SpacewalkSceneController?
@@ -32,23 +32,31 @@ struct SpacewalkView: View {
 private struct SpacewalkContent: View {
     @Environment(GameCoordinator.self) private var coordinator
     let controller: SpacewalkSceneController
-    @State private var lookAnchor: (yaw: Float, pitch: Float)?
+    @State private var glide: (origin: CGPoint, offset: CGSize)?
     @State private var reward: Price?
     @State private var isHoldPressed = false
     @State private var confirmEnd = false
+
+    private var isPlaying: Bool { controller.phase == .active }
+    private var canSkip: Bool { AirlockSequence.isSkippable }
 
     var body: some View {
         ZStack {
             SceneKitView(scene: controller.scene, pointOfView: controller.cameraNode)
                 .ignoresSafeArea()
-            GeometryReader { proxy in
-                Color.clear
-                    .contentShape(Rectangle())
-                    .gesture(lookGesture(width: proxy.size.width))
-            }
-            .ignoresSafeArea()
 
-            if controller.outcome == nil {
+            // Ganze Fläche: Gleiten = schweben/drehen (Stick erscheint am Finger)
+            Color.clear
+                .contentShape(Rectangle())
+                .gesture(glideGesture, including: isPlaying ? .all : .none)
+                .ignoresSafeArea()
+
+            if let glide {
+                GlideIndicator(origin: glide.origin, offset: glide.offset, radius: Self.glideRadius)
+                    .ignoresSafeArea()
+            }
+
+            if isPlaying {
                 VStack(spacing: 0) {
                     hud
                     Spacer()
@@ -56,27 +64,50 @@ private struct SpacewalkContent: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
+                .transition(.opacity)
             }
 
-            if let outcome = controller.outcome {
+            if confirmEnd { endConfirmation }
+
+            if let outcome = controller.outcome, controller.phase == .finished {
                 resultOverlay(outcome)
                     .transition(.opacity)
             }
+
+            Color.black
+                .opacity(controller.fade)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+
+            if controller.phase == .intro || controller.phase == .returning {
+                skipLayer
+            }
+
+            #if DEBUG
+            Color.clear
+                .frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityIdentifier("spacewalk.debug.state")
+                .accessibilityValue(controller.debugState)
+                .allowsHitTesting(false)
+            #endif
         }
         .animation(.easeInOut(duration: 0.3), value: controller.outcome)
+        .animation(.easeInOut(duration: 0.25), value: controller.phase)
         .onAppear { controller.start() }
         .onDisappear { controller.stop() }
         .onChange(of: controller.outcome) { _, outcome in
             guard let outcome, reward == nil else { return }
+            glide = nil
+            isHoldPressed = false
             reward = coordinator.station.finishSpacewalk(repairs: outcome.repairs, ore: outcome.ore,
-                                                         asteroidsMined: outcome.asteroidsMined)
+                                                         asteroidsMined: outcome.asteroidsMined,
+                                                         breachRepaired: outcome.breachRepaired)
             controller.stop()
         }
-        .confirmationDialog("Spacewalk beenden?", isPresented: $confirmEnd, titleVisibility: .visible) {
-            Button("Zurück zur Luke", role: .destructive) { controller.endManually() }
-            Button("Weiterarbeiten", role: .cancel) {}
-        } message: {
-            Text("Die bisherige Ausbeute wird gutgeschrieben.")
+        .onChange(of: controller.target == nil) { _, noTarget in
+            // Ziel verschwunden (erledigt/weggeschwebt): Halten beenden
+            if noTarget { isHoldPressed = false; controller.isHolding = false }
         }
     }
 
@@ -88,6 +119,7 @@ private struct SpacewalkContent: View {
                 oxygenGauge
                 Spacer()
                 Button {
+                    Haptics.tap()
                     confirmEnd = true
                 } label: {
                     Label("Beenden", systemImage: "arrow.uturn.backward")
@@ -97,6 +129,7 @@ private struct SpacewalkContent: View {
                         .frame(minHeight: 44)
                         .panel(cornerRadius: 22)
                 }
+                .accessibilityIdentifier("spacewalk.end")
             }
             HStack(spacing: 8) {
                 taskChip(symbol: "wrench.and.screwdriver.fill", text: "\(controller.repairs)/\(controller.damageTotal)",
@@ -107,8 +140,41 @@ private struct SpacewalkContent: View {
                 Spacer()
                 tetherGauge
             }
+            if controller.hasBreach {
+                objectiveChip
+            }
         }
         .padding(.top, 8)
+    }
+
+    /// Hauptziel des Notfalls: Richtungspfeil + Entfernung.
+    @ViewBuilder
+    private var objectiveChip: some View {
+        HStack(spacing: 8) {
+            if controller.breachRepaired {
+                Image(systemName: "checkmark.seal.fill").foregroundStyle(Theme.credit)
+                Text("Hüllenbruch geflickt – zurück zur Schleuse")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.textPrimary)
+            } else if let bearing = controller.objectiveBearing, let distance = controller.objectiveDistance {
+                Image(systemName: "location.north.fill")
+                    .rotationEffect(.radians(Double(-bearing)))
+                    .foregroundStyle(Theme.alert)
+                Text("Einschlagstelle \(Int(distance.rounded())) m")
+                    .font(.hud(13))
+                    .foregroundStyle(Theme.textPrimary)
+                if abs(controller.objectiveHeight) > 1.5 {
+                    Image(systemName: controller.objectiveHeight > 0 ? "arrow.up" : "arrow.down")
+                        .foregroundStyle(Theme.accent)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .panel(cornerRadius: 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("spacewalk.objective")
     }
 
     private var oxygenGauge: some View {
@@ -162,6 +228,8 @@ private struct SpacewalkContent: View {
             Text(text)
                 .font(.hud(13))
                 .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+                .fixedSize()
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -171,64 +239,174 @@ private struct SpacewalkContent: View {
     // MARK: Steuerung
 
     private var controls: some View {
-        HStack(alignment: .bottom) {
-            FixedJoystick { vector in
-                controller.moveInput = SIMD2(Float(vector.dx), Float(-vector.dy))
+        HStack(alignment: .bottom, spacing: 12) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(hint)
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(Theme.textSecondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .panel(cornerRadius: 12)
+                    .allowsHitTesting(false)
             }
             Spacer()
-            if let target = controller.target {
-                holdButton(target)
-                    .transition(.scale(scale: 0.8).combined(with: .opacity))
-            } else {
-                Text(controller.repairs + controller.asteroidsMined == controller.damageTotal + controller.asteroidTotal
-                     ? "Alles erledigt – zurück zur Luke"
-                     : "Fliege zu einer Markierung")
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
-                    .foregroundStyle(Theme.textSecondary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .panel(cornerRadius: 14)
+            VStack(spacing: 10) {
+                HoldPadButton(symbol: "chevron.up", label: "Steigen", identifier: "spacewalk.up") { pressed in
+                    controller.verticalInput = pressed ? 1 : 0
+                }
+                HoldPadButton(symbol: "chevron.down", label: "Sinken", identifier: "spacewalk.down") { pressed in
+                    controller.verticalInput = pressed ? -1 : 0
+                }
             }
+            holdButton
         }
-        .animation(.snappy, value: controller.target?.kind)
     }
 
-    private func holdButton(_ target: SpacewalkSceneController.Target) -> some View {
-        let isRepair = target.kind == .damage
+    private var hint: String {
+        if controller.target != nil { return "Halten zum Arbeiten" }
+        if controller.hasBreach, !controller.breachRepaired { return "Gleiten: schweben · seitlich: drehen" }
+        return controller.repairs + controller.asteroidsMined == controller.damageTotal + controller.asteroidTotal
+            ? "Alles erledigt – Beenden"
+            : "Fliege zu einer Markierung"
+    }
+
+    /// Großer Halten-Knopf mit Fortschrittsring. Bleibt immer an derselben Stelle (kein
+    /// Neuaufbau beim Ziel-Wechsel – sonst geht der laufende Finger verloren).
+    private var holdButton: some View {
+        let target = controller.target
+        let isRepair = target?.kind != .asteroid
+        let enabled = target != nil
+        let tint = isRepair ? (target?.isBreach == true ? Theme.alert : Theme.accent) : Theme.credit
         return VStack(spacing: 6) {
             ZStack {
                 Circle()
                     .fill(Theme.panel.opacity(0.85))
                 Circle()
-                    .trim(from: 0, to: CGFloat(target.progress))
-                    .stroke(isRepair ? Theme.accent : Theme.credit, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                    .trim(from: 0, to: CGFloat(target?.progress ?? 0))
+                    .stroke(tint, style: StrokeStyle(lineWidth: 7, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .padding(5)
                 Image(systemName: isRepair ? "wrench.and.screwdriver.fill" : "hammer.fill")
                     .font(.system(size: 30, weight: .semibold))
-                    .foregroundStyle(isHoldPressed ? Theme.void : Theme.textPrimary)
+                    .foregroundStyle(isHoldPressed && enabled ? Theme.void : Theme.textPrimary)
                     .padding(22)
-                    .background(Circle().fill(isHoldPressed ? (isRepair ? Theme.accent : Theme.credit) : .clear))
+                    .background(Circle().fill(isHoldPressed && enabled ? tint : .clear))
                     .padding(10)
             }
             .frame(width: 104, height: 104)
+            .opacity(enabled ? 1 : 0.4)
             .scaleEffect(isHoldPressed ? 0.94 : 1)
             .contentShape(Circle())
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in
-                        if !isHoldPressed { isHoldPressed = true; controller.isHolding = true; Haptics.pickup() }
+                        guard !isHoldPressed else { return }
+                        isHoldPressed = true
+                        if controller.target != nil {
+                            controller.isHolding = true
+                            Haptics.pickup()
+                        }
                     }
-                    .onEnded { _ in isHoldPressed = false; controller.isHolding = false }
+                    .onEnded { _ in
+                        isHoldPressed = false
+                        controller.isHolding = false
+                    }
             )
-            Text(isRepair ? "Halten: Reparieren" : "Halten: Abbauen")
+            Text(!enabled ? "Kein Ziel" : (isRepair ? "Halten: Reparieren" : "Halten: Abbauen"))
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                 .foregroundStyle(Theme.textPrimary)
         }
         .accessibilityElement()
+        .accessibilityIdentifier("spacewalk.hold")
         .accessibilityLabel(isRepair ? "Reparieren" : "Abbauen")
+        .accessibilityValue(enabled ? "\(Int((target?.progress ?? 0) * 100)) Prozent" : "kein Ziel")
         .accessibilityHint("Gedrückt halten")
         .animation(.snappy(duration: 0.15), value: isHoldPressed)
+    }
+
+    // MARK: Gleiten
+
+    static let glideRadius: CGFloat = 70
+
+    private var glideGesture: some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .local)
+            .onChanged { value in
+                let origin = glide?.origin ?? value.startLocation
+                let dx = value.location.x - origin.x
+                let dy = value.location.y - origin.y
+                let length = max(hypot(dx, dy), 0.001)
+                let clamped = min(length, Self.glideRadius)
+                glide = (origin, CGSize(width: dx / length * clamped, height: dy / length * clamped))
+                let deadZone: CGFloat = 8
+                let magnitude = clamped < deadZone ? 0 : (clamped - deadZone) / (Self.glideRadius - deadZone)
+                controller.moveInput = SIMD2(Float(dx / length * magnitude), Float(-dy / length * magnitude))
+            }
+            .onEnded { _ in
+                glide = nil
+                controller.moveInput = .zero
+            }
+    }
+
+    // MARK: Überspringen
+
+    private var skipLayer: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .ignoresSafeArea()
+            .onTapGesture {
+                guard canSkip else { return }
+                if controller.phase == .intro { controller.skipIntro() } else { controller.skipReturn() }
+            }
+            .overlay(alignment: .bottom) {
+                if canSkip {
+                    Text("Tippen zum Überspringen")
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(Theme.textSecondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .panel(cornerRadius: 12)
+                        .padding(.bottom, 40)
+                        .allowsHitTesting(false)
+                }
+            }
+            .accessibilityElement()
+            .accessibilityIdentifier("cinematic.skip")
+            .accessibilityAddTraits(.isButton)
+    }
+
+    // MARK: Beenden
+
+    private var endConfirmation: some View {
+        ZStack {
+            Color.black.opacity(0.45).ignoresSafeArea()
+                .onTapGesture { confirmEnd = false }
+            VStack(spacing: 14) {
+                Text("Spacewalk beenden?")
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.textPrimary)
+                Text(controller.hasBreach && !controller.breachRepaired
+                     ? "Der Hüllenbruch ist noch offen. Die bisherige Ausbeute wird gutgeschrieben."
+                     : "Die bisherige Ausbeute wird gutgeschrieben.")
+                    .font(.system(size: 14, design: .rounded))
+                    .foregroundStyle(Theme.textSecondary)
+                    .multilineTextAlignment(.center)
+                Button {
+                    confirmEnd = false
+                    controller.endManually()
+                } label: {
+                    Label("Zurück zur Schleuse", systemImage: "arrow.uturn.backward")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(HoloButtonStyle())
+                Button("Weiterarbeiten") { confirmEnd = false }
+                    .buttonStyle(HoloButtonStyle(tint: Theme.panelRaised, foreground: Theme.textPrimary))
+            }
+            .padding(20)
+            .background(Theme.void.opacity(0.94), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
+            .padding(.horizontal, 32)
+        }
+        .transition(.opacity)
     }
 
     // MARK: Ergebnis
@@ -241,12 +419,16 @@ private struct SpacewalkContent: View {
                     .font(.system(size: 28, weight: .heavy, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)
                     .multilineTextAlignment(.center)
-                Text(outcome.reason == .oxygen ? "Die Leine hat dich sicher zur Luke zurückgezogen." : "Zurück in der Wartungsschleuse.")
+                Text(outcome.reason == .oxygen ? "Die Leine zieht dich sicher zur Schleuse zurück."
+                     : (outcome.breachRepaired ? "Hüllenbruch geflickt – die Station ist wieder dicht." : "Zurück zur EVA-Schleuse."))
                     .font(.system(size: 15, design: .rounded))
                     .foregroundStyle(Theme.textSecondary)
                     .multilineTextAlignment(.center)
                 VStack(spacing: 8) {
-                    resultRow("Hüllenschäden repariert", "\(outcome.repairs)/\(controller.damageTotal)")
+                    if controller.hasBreach {
+                        resultRow("Hüllenbruch", outcome.breachRepaired ? "geflickt" : "offen")
+                    }
+                    resultRow("Schäden repariert", "\(outcome.repairs)/\(controller.damageTotal)")
                     resultRow("Asteroiden abgebaut", "\(outcome.asteroidsMined)/\(controller.asteroidTotal)")
                     resultRow("Erz gewonnen", "\(outcome.ore)")
                 }
@@ -256,15 +438,21 @@ private struct SpacewalkContent: View {
                     RewardDoubler(reward: reward, placement: .spacewalkBonus) {}
                 }
                 Button {
-                    coordinator.returnToHub()
+                    Haptics.tap()
+                    controller.returnToAirlock {
+                        coordinator.returnToHub(throughAirlock: true)
+                    }
                 } label: {
                     Label("Zurück zur Station", systemImage: "house.fill")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(HoloButtonStyle(tint: Theme.panelRaised, foreground: Theme.textPrimary))
-                Text(coordinator.station.spacewalksRemaining == 1 ? "Heute noch 1 Ausflug" : "Heute noch \(coordinator.station.spacewalksRemaining) Ausflüge")
-                    .font(.hud(13))
-                    .foregroundStyle(Theme.textSecondary)
+                .accessibilityIdentifier("spacewalk.returnToStation")
+                if controller.plan.incidentID == nil {
+                    Text(coordinator.station.spacewalksRemaining == 1 ? "Heute noch 1 Ausflug" : "Heute noch \(coordinator.station.spacewalksRemaining) Ausflüge")
+                        .font(.hud(13))
+                        .foregroundStyle(Theme.textSecondary)
+                }
             }
             .padding(22)
             .background(Theme.void.opacity(0.92), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -284,18 +472,41 @@ private struct SpacewalkContent: View {
                 .foregroundStyle(Theme.textPrimary)
         }
     }
+}
 
-    private func lookGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 4)
-            .onChanged { value in
-                let anchor = lookAnchor ?? (controller.yaw, controller.pitch)
-                lookAnchor = anchor
-                let sensitivity: Float = .pi / Float(width)
-                controller.look(
-                    yaw: anchor.yaw - Float(value.translation.width) * sensitivity,
-                    pitch: anchor.pitch - Float(value.translation.height) * sensitivity * 0.7
-                )
-            }
-            .onEnded { _ in lookAnchor = nil }
+/// Runder Halte-Knopf (z. B. Steigen/Sinken): meldet Drücken/Loslassen.
+struct HoldPadButton: View {
+    let symbol: String
+    let label: String
+    let identifier: String
+    let onPress: (Bool) -> Void
+    @State private var isPressed = false
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 20, weight: .bold))
+            .foregroundStyle(isPressed ? Theme.void : Theme.textPrimary)
+            .frame(width: 52, height: 46)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(isPressed ? Theme.accent : Theme.panel.opacity(0.85)))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        guard !isPressed else { return }
+                        isPressed = true
+                        Haptics.tap()
+                        onPress(true)
+                    }
+                    .onEnded { _ in
+                        isPressed = false
+                        onPress(false)
+                    }
+            )
+            .onDisappear { if isPressed { isPressed = false; onPress(false) } }
+            .accessibilityElement()
+            .accessibilityLabel(label)
+            .accessibilityIdentifier(identifier)
     }
 }
