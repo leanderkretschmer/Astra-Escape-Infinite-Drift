@@ -72,6 +72,13 @@ final class AudioManager {
         musicVolume = defaults.object(forKey: Keys.music) as? Float ?? 0.7
         sfxVolume = defaults.object(forKey: Keys.sfx) as? Float ?? 0.9
         isMuted = defaults.bool(forKey: Keys.muted)
+        #if DEBUG && targetEnvironment(simulator)
+        // Simulator-Läufe (Tests, Screenshots) spielen sonst hörbar auf dem Mac.
+        // Ton nur mit Startargument `-AstraSound`. Wird nicht gespeichert (kein didSet im init).
+        if !ProcessInfo.processInfo.arguments.contains("-AstraSound") {
+            isMuted = true
+        }
+        #endif
     }
 
     // MARK: Start
