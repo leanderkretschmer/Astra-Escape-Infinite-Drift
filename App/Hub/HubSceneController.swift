@@ -72,6 +72,7 @@ final class HubSceneController {
         avatar.body.position.y = 0.95
         avatar.shield.removeFromParentNode()
         for flame in avatar.thrusters { flame.birthRate = 0 }
+        avatar.startIdleAnimation()
 
         let camera = SCNCamera()
         camera.fieldOfView = 72
