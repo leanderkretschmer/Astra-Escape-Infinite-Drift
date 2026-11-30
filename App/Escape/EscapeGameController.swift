@@ -77,7 +77,10 @@ final class EscapeGameController {
     var playerPosition: SIMD2<Float> { simulation.movement.state.position }
     var planeHalfExtents: SIMD2<Float> { simulation.movement.tuning.planeHalfExtents }
 
-    func start() { loop?.start() }
+    func start() {
+        loop?.start()
+        Haptics.countdownTick()
+    }
     func stop() { loop?.stop() }
 
     func pause() {
@@ -106,8 +109,10 @@ final class EscapeGameController {
             let shown = Int(ceil(countdown))
             if countdown <= 0 {
                 hud.phase = .running
+                Haptics.countdownGo()
             } else if hud.phase != .countdown(shown) {
                 hud.phase = .countdown(shown)
+                Haptics.countdownTick()
             }
             renderer.sync(simulation, deltaTime: dt)
             return
@@ -203,6 +208,7 @@ final class EscapeGameController {
         input = .none
         countdown = 3
         hud.phase = .countdown(3)
+        Haptics.countdownTick()
     }
 
     private func finishRun() {

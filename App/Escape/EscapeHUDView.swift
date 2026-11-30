@@ -212,6 +212,9 @@ private struct PausePanel: View {
             }
             .frame(maxWidth: 300)
 
+            AudioSettingsView()
+                .frame(maxWidth: 300)
+
             Button("Weiterfliegen", action: onResume)
                 .buttonStyle(HoloButtonStyle())
             Button("Run abbrechen", action: onQuit)

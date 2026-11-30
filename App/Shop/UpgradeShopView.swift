@@ -68,6 +68,7 @@ struct UpgradeShopView: View {
                 }
                 Spacer()
                 Button {
+                    Haptics.tap()
                     dismiss()
                 } label: {
                     Image(systemName: "xmark")
@@ -199,6 +200,7 @@ private struct CategoryTabs: View {
         HStack(spacing: 4) {
             ForEach(UpgradeCategory.allCases) { category in
                 Button {
+                    Haptics.tap()
                     selection = category
                 } label: {
                     Label(category.title, systemImage: category == .suit ? "figure.walk" : "building.2")

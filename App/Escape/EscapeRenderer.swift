@@ -105,7 +105,8 @@ final class EscapeRenderer {
         ambient.light = SCNLight()
         ambient.light?.type = .ambient
         ambient.light?.intensity = 180
-        ambient.light?.color = UIColor(red: 0.3, green: 0.35, blue: 0.5, alpha: 1)
+        // Leicht violett – passt zum Nebelhimmel
+        ambient.light?.color = UIColor(red: 0.38, green: 0.3, blue: 0.55, alpha: 1)
         scene.rootNode.addChildNode(ambient)
     }
 
@@ -297,25 +298,27 @@ final class EscapeRenderer {
                 Haptics.pickup()
             case .collected(.scrap):
                 burst(at: playerPosition, color: UIColor(Theme.scrap), count: 40, speed: 3)
-                Haptics.pickup()
+                Haptics.scrapPickup()
             case .collected(.powerUp):
                 break
             case .powerUpActivated(let kind):
                 burst(at: playerPosition, color: UIColor(Theme.color(for: kind)), count: 90, speed: 5)
                 Haptics.powerUp()
+                if kind == .boost { Haptics.boost() }
             case .shieldAbsorbedHit:
                 burst(at: playerPosition, color: UIColor(Theme.color(for: .shield)), count: 160, speed: 9)
                 cameraShake = 0.8
-                Haptics.impact()
+                Haptics.shieldHit()
             case .obstacleSmashed:
-                burst(at: playerPosition + SIMD3(0, 0, -1), color: UIColor(red: 1, green: 0.6, blue: 0.3, alpha: 1), count: 80, speed: 7)
+                explosion(at: playerPosition + SIMD3(0, 0, -1), color: UIColor(red: 1, green: 0.6, blue: 0.3, alpha: 1), scale: 0.7)
                 cameraShake = max(cameraShake, 0.4)
                 Haptics.impact()
             case .empBlast:
                 empWave(at: playerPosition)
                 cameraShake = max(cameraShake, 0.5)
+                Haptics.emp()
             case .crashed:
-                burst(at: playerPosition, color: UIColor(red: 1, green: 0.45, blue: 0.15, alpha: 1), count: 300, speed: 12)
+                explosion(at: playerPosition, color: UIColor(red: 1, green: 0.45, blue: 0.15, alpha: 1), scale: 1.3)
                 player.body.isHidden = true
                 player.shield.isHidden = true
                 cameraShake = 1.4
@@ -324,6 +327,17 @@ final class EscapeRenderer {
                 break
             }
         }
+    }
+
+    /// Mehrschichtige Explosion (Blitz, Funken, Rauch) aus `SpaceBackdrop.explosionLayers`.
+    private func explosion(at position: SIMD3<Float>, color: UIColor, scale: CGFloat) {
+        let node = SCNNode()
+        node.simdPosition = position
+        for system in SpaceBackdrop.explosionLayers(color: color, scale: scale) {
+            node.addParticleSystem(system)
+        }
+        scene.rootNode.addChildNode(node)
+        node.runAction(.sequence([.wait(duration: 2.5), .removeFromParentNode()]))
     }
 
     private func burst(at position: SIMD3<Float>, color: UIColor, count: CGFloat, speed: CGFloat) {

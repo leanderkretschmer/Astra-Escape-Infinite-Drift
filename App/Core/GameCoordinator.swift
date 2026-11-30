@@ -58,6 +58,7 @@ final class GameCoordinator {
     }
 
     func startEscape() {
+        Haptics.launch()
         isShopOpen = false
         screen = .escape(runID: UUID())
     }
