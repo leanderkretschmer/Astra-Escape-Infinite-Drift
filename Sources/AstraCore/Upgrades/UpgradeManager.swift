@@ -96,6 +96,17 @@ public final class UpgradeManager {
         persist()
     }
 
+    /// Bezahlt einen Preis aus der gemeinsamen Brieftasche (z. B. Stationsmodule, Minispiele).
+    /// Liefert `false` und ändert nichts, wenn das Guthaben nicht reicht.
+    @discardableResult
+    public func spend(_ price: Price) -> Bool {
+        guard wallet.canAfford(price) else { return false }
+        wallet.credits -= price.credits
+        wallet.scrap -= price.scrap
+        persist()
+        return true
+    }
+
     // MARK: Abgeleitete Werte
 
     private func effect(_ id: UpgradeID) -> Float {
