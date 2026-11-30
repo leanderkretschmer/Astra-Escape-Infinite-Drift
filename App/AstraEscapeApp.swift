@@ -33,6 +33,9 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.35), value: coordinator.screen)
+        .onChange(of: coordinator.screen, initial: true) { _, screen in
+            AudioManager.shared.playMusic(MusicTrack(for: screen))
+        }
         .fullScreenCover(isPresented: $coordinator.isShopOpen) {
             UpgradeShopView()
                 .statusBarHidden()
