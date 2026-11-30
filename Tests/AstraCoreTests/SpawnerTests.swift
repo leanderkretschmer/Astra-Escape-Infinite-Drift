@@ -51,7 +51,7 @@ struct SpawnerTests {
     @Test(arguments: [1, 2, 3, 4, 5] as [UInt64])
     func autopilotFollowingCorridorSurvives(seed: UInt64) {
         var config = SpawnerConfig()
-        config.basePowerUpChance = 0
+        config.powerUpsEnabled = false
         let simulation = EscapeSimulation(seed: seed, spawnerConfig: config)
         let dt: Float = 1.0 / 60.0
         for _ in 0..<(60 * 240) {
@@ -67,7 +67,7 @@ struct SpawnerTests {
 
     @Test func idlePlayerEventuallyCrashes() {
         var config = SpawnerConfig()
-        config.basePowerUpChance = 0
+        config.powerUpsEnabled = false
         let simulation = EscapeSimulation(seed: 3, spawnerConfig: config)
         for _ in 0..<(60 * 600) where !simulation.isGameOver {
             simulation.step(deltaTime: 1.0 / 60.0, input: .none)
@@ -80,7 +80,7 @@ struct SpawnerTests {
         loadout.startsWithShield = true
         loadout.powerUpDurationMultiplier = 100
         var config = SpawnerConfig()
-        config.basePowerUpChance = 0
+        config.powerUpsEnabled = false
         let simulation = EscapeSimulation(loadout: loadout, seed: 3, spawnerConfig: config)
         var absorbed = false
         for _ in 0..<(60 * 600) where !simulation.isGameOver {

@@ -4,12 +4,12 @@ import simd
 /// Feintuning der Escape-Bewegung. Alle Werte in Metern bzw. Sekunden.
 public struct MovementTuning: Sendable, Equatable {
     // Vorwärtsbewegung (Z)
-    public var baseForwardSpeed: Float = 22
-    public var maxForwardSpeed: Float = 78
+    public var baseForwardSpeed: Float = 24
+    public var maxForwardSpeed: Float = 92
     /// Nach dieser Distanz ist die Hälfte des Weges zur Maximalgeschwindigkeit erreicht.
-    public var speedRampHalfDistance: Double = 3_000
+    public var speedRampHalfDistance: Double = 1_800
     /// Zusätzlicher linearer Anstieg pro km, damit es nach dem Plateau weiter schneller wird.
-    public var lateSpeedGainPerKm: Float = 0.8
+    public var lateSpeedGainPerKm: Float = 1.2
     /// Wie schnell sich die Vorwärtsgeschwindigkeit an Boosts anpasst (1/s).
     public var forwardSmoothing: Float = 2.5
 
@@ -18,9 +18,9 @@ public struct MovementTuning: Sendable, Equatable {
     public var planeHalfExtents = SIMD2<Float>(4.0, 5.0)
     public var lateralMaxSpeed: Float = 11
     /// Reaktionsfreude der Steuerung (1/s). Höher = direkter, niedriger = „schwebender“.
-    public var responsiveness: Float = 10
+    public var responsiveness: Float = 12
     /// Verstärkung im Ziel-Modus (Drag): Wunschgeschwindigkeit = Abstand × Gain.
-    public var targetGain: Float = 9
+    public var targetGain: Float = 11
 
     // Optik
     public var maxBank: Float = 0.65

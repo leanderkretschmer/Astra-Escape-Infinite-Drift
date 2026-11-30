@@ -96,39 +96,39 @@ public enum UpgradeCatalog {
             title: "Schubdüsen",
             summary: "Höhere Basis-Geschwindigkeit – mehr Distanz, mehr Punkte.",
             symbol: "flame.fill",
-            maxLevel: 5, baseCreditCost: 150, creditCostGrowth: 1.65, scrapCostPerLevel: 0,
-            effectBase: 0, effectPerLevel: 0.06, unit: .percent
+            maxLevel: 10, baseCreditCost: 300, creditCostGrowth: 1.42, scrapCostPerLevel: 1,
+            effectBase: 0, effectPerLevel: 0.04, unit: .percent
         ),
         UpgradeDefinition(
             id: .maneuverJets, category: .suit,
             title: "Manövrierdüsen",
             summary: "Schnelleres, direkteres Ausweichen auf der 2D-Ebene.",
             symbol: "arrow.up.and.down.and.arrow.left.and.right",
-            maxLevel: 5, baseCreditCost: 120, creditCostGrowth: 1.6, scrapCostPerLevel: 0,
-            effectBase: 0, effectPerLevel: 0.08, unit: .percent
+            maxLevel: 10, baseCreditCost: 250, creditCostGrowth: 1.42, scrapCostPerLevel: 1,
+            effectBase: 0, effectPerLevel: 0.05, unit: .percent
         ),
         UpgradeDefinition(
             id: .powerCells, category: .suit,
             title: "Energiezellen",
             summary: "Power-ups (Schild, Multiplikator, Boost) halten länger.",
             symbol: "battery.100.bolt",
-            maxLevel: 5, baseCreditCost: 200, creditCostGrowth: 1.7, scrapCostPerLevel: 2,
-            effectBase: 0, effectPerLevel: 0.15, unit: .percent
+            maxLevel: 8, baseCreditCost: 400, creditCostGrowth: 1.5, scrapCostPerLevel: 2,
+            effectBase: 0, effectPerLevel: 0.12, unit: .percent
         ),
         UpgradeDefinition(
             id: .creditMagnet, category: .suit,
             title: "Credit-Magnet",
             summary: "Zieht Credits und Schrott im Umkreis automatisch an.",
             symbol: "smallcircle.filled.circle",
-            maxLevel: 4, baseCreditCost: 300, creditCostGrowth: 1.8, scrapCostPerLevel: 3,
-            effectBase: 0.75, effectPerLevel: 0.75, unit: .meters
+            maxLevel: 6, baseCreditCost: 650, creditCostGrowth: 1.6, scrapCostPerLevel: 3,
+            effectBase: 0.5, effectPerLevel: 0.5, unit: .meters
         ),
         UpgradeDefinition(
             id: .shieldEmitter, category: .suit,
             title: "Start-Schild",
             summary: "Jeder Run beginnt mit einem aktiven Schild.",
             symbol: "shield.lefthalf.filled",
-            maxLevel: 1, baseCreditCost: 1_200, creditCostGrowth: 1, scrapCostPerLevel: 40,
+            maxLevel: 1, baseCreditCost: 4_000, creditCostGrowth: 1, scrapCostPerLevel: 60,
             effectBase: 0, effectPerLevel: 1, unit: .toggle
         ),
 
@@ -138,15 +138,15 @@ public enum UpgradeCatalog {
             title: "Reparatur-Werkzeug",
             summary: "Schnellere Hüllenreparatur beim Spacewalk.",
             symbol: "wrench.and.screwdriver.fill",
-            maxLevel: 5, baseCreditCost: 100, creditCostGrowth: 1.5, scrapCostPerLevel: 5,
-            effectBase: 0, effectPerLevel: 0.20, unit: .percent
+            maxLevel: 8, baseCreditCost: 350, creditCostGrowth: 1.5, scrapCostPerLevel: 4,
+            effectBase: 0, effectPerLevel: 0.15, unit: .percent
         ),
         UpgradeDefinition(
             id: .airlockCatapult, category: .station,
             title: "Luftschleusen-Katapult",
             summary: "Startet jeden Run mit Boost und verlängert die Spacewalk-Leine.",
             symbol: "door.left.hand.open",
-            maxLevel: 5, baseCreditCost: 250, creditCostGrowth: 1.7, scrapCostPerLevel: 4,
+            maxLevel: 8, baseCreditCost: 500, creditCostGrowth: 1.55, scrapCostPerLevel: 3,
             effectBase: 0, effectPerLevel: 40, unit: .meters
         ),
         UpgradeDefinition(
@@ -154,15 +154,15 @@ public enum UpgradeCatalog {
             title: "Sensor-Array",
             summary: "Ortet mehr Power-ups im Asteroidenfeld.",
             symbol: "antenna.radiowaves.left.and.right",
-            maxLevel: 5, baseCreditCost: 180, creditCostGrowth: 1.6, scrapCostPerLevel: 3,
-            effectBase: 0, effectPerLevel: 0.12, unit: .percent
+            maxLevel: 8, baseCreditCost: 450, creditCostGrowth: 1.5, scrapCostPerLevel: 3,
+            effectBase: 0, effectPerLevel: 0.10, unit: .percent
         ),
         UpgradeDefinition(
             id: .salvageBay, category: .station,
             title: "Bergungsbucht",
             summary: "Mehr Schrott-Teile im Escape-Run und beim Spacewalk.",
             symbol: "shippingbox.fill",
-            maxLevel: 4, baseCreditCost: 220, creditCostGrowth: 1.75, scrapCostPerLevel: 0,
+            maxLevel: 6, baseCreditCost: 500, creditCostGrowth: 1.6, scrapCostPerLevel: 2,
             effectBase: 0, effectPerLevel: 0.15, unit: .percent
         ),
     ]

@@ -42,6 +42,11 @@ public final class EscapeSimulation {
     public private(set) var stats = RunStats()
     public private(set) var isGameOver = false
     public private(set) var invulnerability: Float = 0
+    /// Wie oft in diesem Run wiederbelebt wurde (Werbung/Schrott).
+    public private(set) var revivesUsed = 0
+
+    /// Schutzzeit nach einer Wiederbelebung.
+    public static let reviveInvulnerability: Float = 3
 
     private var scoreAccumulator: Double = 0
 
@@ -70,6 +75,16 @@ public final class EscapeSimulation {
             let boostedSpeed = movement.baseForwardSpeed * Self.boostSpeedMultiplier
             powerUps.activate(.boost, durationMultiplier: 1, duration: loadout.launchBoostDistance / boostedSpeed)
         }
+    }
+
+    /// Setzt einen abgestürzten Run fort: räumt die Hindernisse direkt vor dem Spieler ab
+    /// und gewährt kurze Unverwundbarkeit. Distanz, Score und Ausbeute bleiben erhalten.
+    public func revive() {
+        guard isGameOver else { return }
+        isGameOver = false
+        revivesUsed += 1
+        invulnerability = Self.reviveInvulnerability
+        spawner.destroyObstacles(inZRange: -60...(Self.playerRadius + 6))
     }
 
     public var multiplier: Int {

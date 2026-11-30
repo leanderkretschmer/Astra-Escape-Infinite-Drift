@@ -16,6 +16,8 @@ public struct DifficultySnapshot: Sendable, Equatable {
     public var wreckChance: Float
     public var debrisWallChance: Float
     public var ringChance: Float
+    /// Anteil der Wellen mit Credit-Spur (sinkt mit der Schwierigkeit – Tempo gleicht es aus).
+    public var creditTrailChance: Float
 }
 
 /// Progressive Schwierigkeit als Funktion der geflogenen Distanz.
@@ -27,7 +29,7 @@ public struct DifficultySnapshot: Sendable, Equatable {
 public struct DifficultyCurve: Sendable, Equatable {
     public var halfDistance: Double
 
-    public init(halfDistance: Double = 2_500) {
+    public init(halfDistance: Double = 1_300) {
         self.halfDistance = halfDistance
     }
 
@@ -37,19 +39,20 @@ public struct DifficultyCurve: Sendable, Equatable {
 
     public func snapshot(atDistance distance: Double) -> DifficultySnapshot {
         let t = level(atDistance: distance)
-        let minCount = Int(lerp(3, 7, t).rounded())
-        let maxCount = Int(lerp(6, 15, t).rounded())
+        let minCount = Int(lerp(4, 9, t).rounded())
+        let maxCount = Int(lerp(8, 18, t).rounded())
         return DifficultySnapshot(
             level: t,
-            waveSpacing: lerp(36, 17, t),
+            waveSpacing: lerp(30, 13, t),
             obstaclesPerWave: minCount...max(minCount, maxCount),
-            safeGapRadius: lerp(3.0, 1.7, t),
-            largeAsteroidChance: lerp(0.15, 0.35, t),
-            driftChance: lerp(0.0, 0.45, t),
-            maxDriftSpeed: lerp(0.3, 3.0, t),
-            wreckChance: lerp(0.04, 0.16, t),
-            debrisWallChance: t < 0.15 ? 0 : lerp(0.05, 0.22, t),
-            ringChance: lerp(0.06, 0.12, t)
+            safeGapRadius: lerp(2.2, 1.1, t),
+            largeAsteroidChance: lerp(0.2, 0.4, t),
+            driftChance: lerp(0.05, 0.55, t),
+            maxDriftSpeed: lerp(0.5, 3.5, t),
+            wreckChance: lerp(0.05, 0.15, t),
+            debrisWallChance: t < 0.1 ? 0 : lerp(0.08, 0.25, t),
+            ringChance: lerp(0.06, 0.1, t),
+            creditTrailChance: lerp(0.5, 0.22, t)
         )
     }
 }

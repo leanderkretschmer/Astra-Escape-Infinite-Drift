@@ -12,15 +12,22 @@ public struct SpawnerConfig: Sendable, Equatable {
     public var fieldOverscan: Float = 1.5
     /// Anteil der seitlichen Maximalgeschwindigkeit, den der Korridor dem Spieler abverlangt.
     /// < 1 lässt Reserve für Reaktionszeit und Trägheit.
-    public var corridorReachFactor: Float = 0.5
+    public var corridorReachFactor: Float = 0.55
     /// Korridor bleibt so weit vom Rand der Ebene entfernt.
     public var corridorEdgeInset: Float = 0.6
     public var placementAttempts = 10
     /// Hindernisse werden bis zu diesem Anteil des Wellenabstands Richtung Spieler versetzt.
     public var maxZJitterFraction: Float = 0.35
-    public var creditsPerTrail = 4
-    public var basePowerUpChance: Float = 0.06
-    public var baseScrapChance: Float = 0.10
+    /// Credits pro Spur. Spuren erscheinen zeitbasiert (≈ alle `creditTrailSeconds` Sekunden),
+    /// damit das Einkommen bei hohem Tempo nicht explodiert.
+    public var creditsPerTrail = 3
+    public var creditTrailSeconds: ClosedRange<Float> = 2.0...3.4
+    /// Power-ups erscheinen streckenbasiert (nicht pro Welle), damit sie bei hohem Tempo nicht überhandnehmen.
+    /// Das Sensor-Array verkürzt den Abstand.
+    public var powerUpsEnabled = true
+    public var powerUpInterval: ClosedRange<Float> = 900...1_600
+    /// Schrott ebenfalls streckenbasiert; die Bergungsbucht verkürzt den Abstand.
+    public var scrapInterval: ClosedRange<Float> = 2_400...4_200
     /// Harte Obergrenze für aktive Hindernisse (Performance-Budget).
     public var maxActiveObstacles = 220
 
@@ -61,6 +68,9 @@ public final class ObstacleSpawner {
     private var rng: SplitMix64
     private var nextID = 0
     private var distanceToNextWave: Float
+    private var distanceToNextPowerUp: Float = 0
+    private var distanceToNextScrap: Float = 0
+    private var distanceToNextTrail: Float = 0
 
     public init(
         seed: UInt64,
@@ -78,6 +88,8 @@ public final class ObstacleSpawner {
         self.difficulty = difficulty
         self.corridor = [Waypoint(z: 0, center: .zero)]
         self.distanceToNextWave = config.initialClearDistance
+        self.distanceToNextPowerUp = Float.random(in: config.powerUpInterval, using: &rng) / max(loadout.powerUpChanceMultiplier, 0.1)
+        self.distanceToNextScrap = Float.random(in: config.scrapInterval, using: &rng) / max(loadout.scrapChanceMultiplier, 0.1)
     }
 
     // MARK: - Update
@@ -109,6 +121,9 @@ public final class ObstacleSpawner {
 
         // 3) Neue Wellen – distanzbasiert, damit die Dichte unabhängig von der Framerate ist
         distanceToNextWave -= dz
+        distanceToNextPowerUp -= dz
+        distanceToNextScrap -= dz
+        distanceToNextTrail -= dz
         while distanceToNextWave <= 0 {
             let snapshot = difficulty.snapshot(atDistance: distance)
             let overshoot = -distanceToNextWave
@@ -232,7 +247,7 @@ public final class ObstacleSpawner {
         }
 
         // 3) Belohnungen entlang des sicheren Pfads
-        spawnCollectibles(from: previous, to: corridor[corridor.count - 1], ctx: ctx, snapshot: s)
+        spawnCollectibles(from: previous, to: corridor[corridor.count - 1], ctx: ctx, snapshot: s, speed: speed)
     }
 
     private func choosePattern(_ s: DifficultySnapshot) -> WavePattern {
@@ -360,26 +375,34 @@ public final class ObstacleSpawner {
         return false
     }
 
-    private func spawnCollectibles(from previous: Waypoint, to next: Waypoint, ctx: WaveContext, snapshot s: DifficultySnapshot) {
-        // Credit-Spur entlang des sicheren Pfads (führt den Spieler intuitiv durch das Feld)
+    private func spawnCollectibles(from previous: Waypoint, to next: Waypoint, ctx: WaveContext, snapshot s: DifficultySnapshot, speed: Float) {
         let trailLength = min(previous.z - next.z, s.waveSpacing)
-        let n = max(config.creditsPerTrail, 0)
-        for i in 0..<n {
-            let f = (Float(i) + 0.5) / Float(n)
-            let z = next.z + trailLength * f
-            let center = corridorCenter(atZ: z)
-            appendCollectible(.credit, at: SIMD3(center.x, center.y, z))
+
+        // Credit-Spur entlang des sicheren Pfads – zeitbasiert (Abstand wächst mit dem Tempo)
+        if distanceToNextTrail <= 0 {
+            distanceToNextTrail = Float.random(in: config.creditTrailSeconds, using: &rng) * speed
+            let n = max(config.creditsPerTrail, 0)
+            for i in 0..<n {
+                let f = (Float(i) + 0.5) / Float(n)
+                let z = next.z + trailLength * f
+                let center = corridorCenter(atZ: z)
+                appendCollectible(.credit, at: SIMD3(center.x, center.y, z))
+            }
         }
 
-        // Power-up genau im Korridor-Tor
-        if rng.chance(config.basePowerUpChance * loadout.powerUpChanceMultiplier) {
+        // Power-up genau im Korridor-Tor, streckenbasiert
+        if config.powerUpsEnabled, distanceToNextPowerUp <= 0 {
             appendCollectible(.powerUp(randomPowerUp()), at: SIMD3(next.center.x, next.center.y, next.z))
+            distanceToNextPowerUp = Float.random(in: config.powerUpInterval, using: &rng)
+                / max(loadout.powerUpChanceMultiplier, 0.1)
         }
 
-        // Schrott: Risiko/Belohnung – am Rand des Korridors
-        if rng.chance(config.baseScrapChance * loadout.scrapChanceMultiplier) {
+        // Schrott: Risiko/Belohnung – am Rand des Korridors, streckenbasiert
+        if distanceToNextScrap <= 0 {
             let xy = next.center + rng.unitVector2() * ctx.gapRadius * 0.85
             appendCollectible(.scrap, at: SIMD3(xy.x, xy.y, next.z + trailLength * 0.5))
+            distanceToNextScrap = Float.random(in: config.scrapInterval, using: &rng)
+                / max(loadout.scrapChanceMultiplier, 0.1)
         }
     }
 
@@ -454,20 +477,29 @@ public final class ObstacleSpawner {
             let p = obstacle.position + collider.offset
             // Zeit, bis das Hindernis den Spieler (z = 0) erreicht → maximale Drift-Strecke
             let arrival = max(0, -p.z) / ctx.minForwardSpeed
-            for step in 0...2 {
-                let xy = SIMD2(p.x, p.y) + obstacle.drift * (arrival * Float(step) * 0.5)
-                for dz in [-collider.radius, 0, collider.radius] {
-                    let sampleZ = p.z + dz
-                    let center = corridorCenter(atZ: sampleZ)
-                    // Hinter dem neuesten Wegpunkt ist der Korridor noch unbekannt → Reserve
-                    let slack = max(0, newestZ - sampleZ) * ctx.reachPerMeter
-                    if simd_distance(xy, center) < ctx.gapRadius + collider.radius + slack {
-                        return false
-                    }
+            // Gesamte Driftbahn (Strecke) gegen den Korridor prüfen – nicht nur Stichproben,
+            // sonst kann die Bahn zwischen zwei Prüfpunkten durch den Korridor schneiden.
+            let start = SIMD2(p.x, p.y)
+            let end = start + obstacle.drift * arrival
+            for dz in [-collider.radius, 0, collider.radius] {
+                let sampleZ = p.z + dz
+                let center = corridorCenter(atZ: sampleZ)
+                // Hinter dem neuesten Wegpunkt ist der Korridor noch unbekannt → Reserve
+                let slack = max(0, newestZ - sampleZ) * ctx.reachPerMeter
+                if distanceFromSegment(center, start, end) < ctx.gapRadius + collider.radius + slack {
+                    return false
                 }
             }
         }
         return true
+    }
+
+    private func distanceFromSegment(_ point: SIMD2<Float>, _ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float {
+        let ab = b - a
+        let lengthSquared = simd_length_squared(ab)
+        guard lengthSquared > 1e-6 else { return simd_distance(point, a) }
+        let t = simd_clamp(simd_dot(point - a, ab) / lengthSquared, 0, 1)
+        return simd_distance(point, a + ab * t)
     }
 
     private func appendCollectible(_ kind: CollectibleKind, at position: SIMD3<Float>) {

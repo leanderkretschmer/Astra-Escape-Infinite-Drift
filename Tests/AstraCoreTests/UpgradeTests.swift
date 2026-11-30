@@ -12,10 +12,11 @@ struct UpgradeTests {
     }
 
     @Test func purchaseDeductsAndPersists() {
-        let (manager, store) = manager(credits: 1_000)
+        let (manager, store) = manager(credits: 1_000, scrap: 10)
         let price = manager.nextPrice(for: .thrusterOutput)!
         #expect(manager.purchase(.thrusterOutput) == .purchased(newLevel: 1))
         #expect(manager.wallet.credits == 1_000 - price.credits)
+        #expect(manager.wallet.scrap == 10 - price.scrap)
         #expect(store.saved?.levels["thrusterOutput"] == 1)
         #expect(manager.loadout.forwardSpeedMultiplier > 1)
     }
@@ -23,7 +24,7 @@ struct UpgradeTests {
     @Test func insufficientFundsReportsMissingAmount() {
         let (manager, _) = manager(credits: 50)
         let price = manager.nextPrice(for: .thrusterOutput)!
-        #expect(manager.purchase(.thrusterOutput) == .insufficientFunds(missing: Price(credits: price.credits - 50)))
+        #expect(manager.purchase(.thrusterOutput) == .insufficientFunds(missing: Price(credits: price.credits - 50, scrap: price.scrap)))
         #expect(manager.level(of: .thrusterOutput) == 0)
     }
 
@@ -57,5 +58,21 @@ struct UpgradeTests {
         for id in UpgradeID.allCases {
             #expect(UpgradeCatalog.definition(id).id == id)
         }
+    }
+
+    @Test func grantNextLevelForAdReward() {
+        let (manager, _) = manager(credits: 0)
+        #expect(manager.grantNextLevel(.maneuverJets))
+        #expect(manager.level(of: .maneuverJets) == 1)
+        #expect(manager.wallet.credits == 0)
+        #expect(manager.grantNextLevel(.shieldEmitter))
+        #expect(!manager.grantNextLevel(.shieldEmitter))
+    }
+
+    @Test func spendUsesSharedWallet() {
+        let (manager, _) = manager(credits: 500, scrap: 5)
+        #expect(!manager.spend(Price(credits: 600)))
+        #expect(manager.spend(Price(credits: 200, scrap: 5)))
+        #expect(manager.wallet == Wallet(credits: 300, scrap: 0))
     }
 }

@@ -96,6 +96,15 @@ public final class UpgradeManager {
         persist()
     }
 
+    /// Schaltet die nächste Stufe ohne Bezahlung frei (Belohnungs-Werbung „Upgrade per Werbung“).
+    @discardableResult
+    public func grantNextLevel(_ id: UpgradeID) -> Bool {
+        guard !isMaxed(id) else { return false }
+        levels[id] = level(of: id) + 1
+        persist()
+        return true
+    }
+
     /// Bezahlt einen Preis aus der gemeinsamen Brieftasche (z. B. Stationsmodule, Minispiele).
     /// Liefert `false` und ändert nichts, wenn das Guthaben nicht reicht.
     @discardableResult
