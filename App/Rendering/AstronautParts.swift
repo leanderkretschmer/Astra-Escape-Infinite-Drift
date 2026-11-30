@@ -13,17 +13,33 @@ enum AstronautParts {
 
     // MARK: - Materialien (geteilt)
 
-    /// Weißer Anzugstoff / Hartschalen.
+    /// Steppnaht-/Gewebestruktur des Anzugs als Normal-Map (KI-generiert, kachelbar).
+    static let fabricNormal: UIImage? = BundledTexture.image("suit_fabric_normal")
+
+    /// Hängt die Stoff-Normal-Map mit `tiles` Wiederholungen an ein Material.
+    private static func applyFabric(_ material: SCNMaterial, tiles: Float, intensity: CGFloat) {
+        guard let fabricNormal else { return }
+        material.normal.contents = fabricNormal
+        material.normal.intensity = intensity
+        material.normal.contentsTransform = SCNMatrix4MakeScale(tiles, tiles, 1)
+        material.normal.wrapS = .repeat
+        material.normal.wrapT = .repeat
+        material.normal.mipFilter = .linear
+    }
+
+    /// Weißer Anzugstoff / Hartschalen: dezente Steppnähte, leicht warmer Glanz.
     static let suit: SCNMaterial = {
-        let material = MeshLibrary.hullMaterial(UIColor(white: 0.93, alpha: 1), metal: 0.02)
-        material.roughness.contents = 0.6
+        let material = MeshLibrary.hullMaterial(UIColor(white: 0.95, alpha: 1), metal: 0.02)
+        material.roughness.contents = 0.55
+        applyFabric(material, tiles: 2, intensity: 0.45)
         return material
     }()
 
-    /// Hellgrauer Stoff für Gelenke, Bauch, Ärmel.
+    /// Hellgrauer Stoff für Gelenke, Bauch, Ärmel: kräftigere Gewebestruktur.
     static let fabric: SCNMaterial = {
-        let material = MeshLibrary.hullMaterial(UIColor(white: 0.74, alpha: 1), metal: 0)
+        let material = MeshLibrary.hullMaterial(UIColor(white: 0.76, alpha: 1), metal: 0)
         material.roughness.contents = 0.85
+        applyFabric(material, tiles: 4, intensity: 0.9)
         return material
     }()
 
@@ -71,8 +87,9 @@ enum AstronautParts {
         material.diffuse.contents = UIColor(red: 0.03, green: 0.04, blue: 0.06, alpha: 1)
         material.specular.contents = UIColor(white: 1, alpha: 1)
         material.shininess = 90
-        material.reflective.contents = visorReflection
-        material.reflective.intensity = 0.9
+        // Spiegelt den Nebelhimmel (gleiches Panorama wie der Escape-Hintergrund)
+        material.reflective.contents = visorSky
+        material.reflective.intensity = 1.0
         material.fresnelExponent = 1.4
         material.shaderModifiers = [
             .fragment: """
@@ -113,6 +130,29 @@ enum AstronautParts {
         format.scale = 1
         return UIGraphicsImageRenderer(size: size, format: format).image { draw($0.cgContext) }
     }
+
+    /// Visier-Spiegelbild: Nebelpanorama, aufgehellt und mit warmem Horizontglanz (Sonnenaufgang
+    /// im Stil des App-Icons), damit die Reflexion auf dem kleinen Visier lesbar bleibt.
+    /// Fallback ist der einfache Verlauf `visorReflection`.
+    static let visorSky: UIImage = {
+        guard let sky = BundledTexture.image("space_sky") else { return visorReflection }
+        let size = CGSize(width: 512, height: 256)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            sky.draw(in: CGRect(origin: .zero, size: size))
+            let colors = [
+                UIColor(white: 1, alpha: 0).cgColor,
+                UIColor(red: 1.0, green: 0.55, blue: 0.35, alpha: 0.55).cgColor,
+                UIColor(red: 1.0, green: 0.85, blue: 0.7, alpha: 0.8).cgColor,
+                UIColor(red: 0.55, green: 0.2, blue: 0.5, alpha: 0.35).cgColor,
+                UIColor(white: 0, alpha: 0).cgColor,
+            ] as CFArray
+            let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors,
+                                      locations: [0.3, 0.46, 0.52, 0.6, 0.8])!
+            ctx.cgContext.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
+        }
+    }()
 
     /// Spiegelbild der Umgebung im Visier: dunkler Himmel, heller Horizontstreifen, warmer Boden.
     static let visorReflection: UIImage = render(CGSize(width: 64, height: 128)) { ctx in
