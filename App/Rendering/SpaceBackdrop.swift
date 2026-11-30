@@ -185,7 +185,7 @@ enum SpaceBackdrop {
     static func speedDust() -> SCNParticleSystem {
         let system = SCNParticleSystem()
         system.particleImage = glowDot
-        system.birthRate = 260
+        system.birthRate = 150
         system.particleLifeSpan = 3
         system.emitterShape = SCNBox(width: 46, height: 60, length: 1, chamferRadius: 0)
         system.birthLocation = .volume
@@ -195,7 +195,7 @@ enum SpaceBackdrop {
         system.particleSize = 0.06
         system.particleSizeVariation = 0.03
         system.stretchFactor = 0.06
-        system.particleColor = UIColor(red: 0.8, green: 0.8, blue: 1, alpha: 0.65)
+        system.particleColor = UIColor(red: 0.8, green: 0.8, blue: 1, alpha: 0.4)
         system.particleColorVariation = SCNVector4(0.12, 0.2, 0, 0)
         system.blendMode = .additive
         system.isLightingEnabled = false

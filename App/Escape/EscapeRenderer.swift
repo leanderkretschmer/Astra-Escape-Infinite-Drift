@@ -20,6 +20,10 @@ final class EscapeRenderer {
     private let airlock = SCNNode()
 
     private var obstacleNodes: [Int: SCNNode] = [:]
+    /// Warn-Hülle je Hindernis-Knoten (bleibt beim Pooling am Knoten hängen).
+    private var warningShells: [ObjectIdentifier: SCNNode] = [:]
+    /// Ab dieser Entfernung (m) vor dem Spieler werden Hindernisse auf Kollisionskurs markiert.
+    private let warningRange: Float = 75
     private var collectibleNodes: [Int: SCNNode] = [:]
     private var obstaclePool: [String: [SCNNode]] = [:]
     private var collectiblePool: [String: [SCNNode]] = [:]
@@ -46,6 +50,8 @@ final class EscapeRenderer {
 
     init() {
         scene.background.contents = SpaceBackdrop.starfield
+        // Himmel gedämpft: Hindernisse sollen sich klar vom bunten Nebel abheben
+        scene.background.intensity = 0.42
         scene.rootNode.addChildNode(worldRoot)
 
         let camera = SCNCamera()
@@ -100,6 +106,15 @@ final class EscapeRenderer {
         fill.light?.color = UIColor(red: 0.35, green: 0.5, blue: 1, alpha: 1)
         fill.eulerAngles = SCNVector3(0.5, -2.4, 0)
         scene.rootNode.addChildNode(fill)
+
+        // Kantenlicht von vorn-oben: zeichnet die Umrisse der anfliegenden Brocken nach
+        let rim = SCNNode()
+        rim.light = SCNLight()
+        rim.light?.type = .directional
+        rim.light?.intensity = 900
+        rim.light?.color = UIColor(red: 0.6, green: 0.85, blue: 1, alpha: 1)
+        rim.simdLook(at: SIMD3(0.3, -0.4, 1), up: SIMD3(0, 1, 0), localFront: SIMD3(0, 0, -1))
+        scene.rootNode.addChildNode(rim)
 
         let ambient = SCNNode()
         ambient.light = SCNLight()
@@ -199,7 +214,7 @@ final class EscapeRenderer {
             if state.distance > 40 { airlock.removeFromParentNode() }
         }
 
-        syncObstacles(simulation.spawner.obstacles)
+        syncObstacles(simulation.spawner.obstacles, player: state.position)
         syncCollectibles(simulation.spawner.collectibles)
     }
 
@@ -214,7 +229,7 @@ final class EscapeRenderer {
         CGFloat(simd_clamp((z - fadeStartZ) / (fadeEndZ - fadeStartZ), 0, 1))
     }
 
-    private func syncObstacles(_ obstacles: [Obstacle]) {
+    private func syncObstacles(_ obstacles: [Obstacle], player: SIMD2<Float>) {
         var alive = Set<Int>()
         alive.reserveCapacity(obstacles.count)
         for obstacle in obstacles where !obstacle.isDestroyed {
@@ -230,6 +245,7 @@ final class EscapeRenderer {
             node.simdEulerAngles = obstacle.rotation
             let opacity = fadeOpacity(z: obstacle.position.z)
             if node.opacity != opacity { node.opacity = opacity }
+            updateWarning(for: obstacle, node: node, player: player)
         }
         for (id, node) in obstacleNodes where !alive.contains(id) {
             obstacleNodes[id] = nil
@@ -260,9 +276,39 @@ final class EscapeRenderer {
 
     // MARK: - Pooling
 
+    /// Markiert Hindernisse, die die aktuelle Spielerposition treffen würden: orange Leuchtkante,
+    /// heller je näher. Seitlich vorbeiziehende Brocken bleiben unauffällig.
+    private func updateWarning(for obstacle: Obstacle, node: SCNNode, player: SIMD2<Float>) {
+        guard let shell = warningShells[ObjectIdentifier(node)] else { return }
+        let z = obstacle.position.z
+        var intensity: Float = 0
+        if z < -1, z > -warningRange {
+            // Geringster Abstand eines Colliders zur Spielerposition (seitlich), minus Radien
+            let gap = obstacle.colliders.map { collider -> Float in
+                let center = obstacle.position + collider.offset
+                return simd_distance(SIMD2(center.x, center.y), player) - collider.radius - EscapeSimulation.playerRadius
+            }.min() ?? .infinity
+            if gap < 0.8 {
+                let proximity = 1 - (-z / warningRange)          // 0 fern … 1 nah
+                let overlap = simd_clamp((0.8 - gap) / 1.2, 0, 1) // wie sicher der Treffer ist
+                intensity = (0.35 + 0.65 * proximity) * (0.5 + 0.5 * overlap)
+            }
+        }
+        let opacity = CGFloat(intensity)
+        if shell.isHidden != (intensity <= 0.01) { shell.isHidden = intensity <= 0.01 }
+        if abs(shell.opacity - opacity) > 0.02 { shell.opacity = opacity }
+    }
+
     private func acquireObstacle(_ obstacle: Obstacle) -> SCNNode {
         let key = "\(obstacle.kind.rawValue)#\(obstacle.variant)"
-        let node = obstaclePool[key]?.popLast() ?? library.makeNode(for: obstacle.kind, variant: obstacle.variant)
+        let node = obstaclePool[key]?.popLast() ?? {
+            let fresh = library.makeNode(for: obstacle.kind, variant: obstacle.variant)
+            let shell = library.makeWarningShell(for: obstacle.kind, variant: obstacle.variant)
+            shell.isHidden = true
+            fresh.addChildNode(shell)
+            warningShells[ObjectIdentifier(fresh)] = shell
+            return fresh
+        }()
         node.name = key
         node.simdScale = SIMD3(repeating: obstacle.scale)
         node.isHidden = false

@@ -26,6 +26,52 @@ final class MeshLibrary {
         return prototype.clone()
     }
 
+    private var warningShells: [String: SCNNode] = [:]
+
+    /// Leuchtende Warn-Hülle für ein Hindernis: gleiche Geometrie (flache Kopie, teilt die
+    /// Vertexdaten), aber additives oranges Fresnel-Material. Wird vom Renderer als Kind-Knoten
+    /// eingeblendet, wenn das Hindernis auf Kollisionskurs ist.
+    func makeWarningShell(for kind: ObstacleKind, variant: Int) -> SCNNode {
+        let key = "\(kind.rawValue)#\(variant)"
+        if let shell = warningShells[key] {
+            return shell.clone()
+        }
+        let source = prototypes[key] ?? {
+            _ = makeNode(for: kind, variant: variant)
+            return prototypes[key]!
+        }()
+        let shell = source.clone()
+        let material = Self.warningMaterial
+        shell.enumerateHierarchy { node, _ in
+            node.removeAllActions()
+            node.particleSystems?.forEach { node.removeParticleSystem($0) }
+            if let geometry = node.geometry?.copy() as? SCNGeometry {
+                geometry.materials = [material]
+                node.geometry = geometry
+            }
+        }
+        shell.simdScale = SIMD3(repeating: 1.06)
+        shell.renderingOrder = 10
+        warningShells[key] = shell
+        return shell.clone()
+    }
+
+    static let warningMaterial: SCNMaterial = {
+        let material = SCNMaterial()
+        material.lightingModel = .constant
+        material.diffuse.contents = UIColor(red: 1.0, green: 0.42, blue: 0.12, alpha: 1)
+        material.blendMode = .add
+        material.writesToDepthBuffer = false
+        material.isDoubleSided = false
+        material.shaderModifiers = [
+            .fragment: """
+            float rim = 1.0 - abs(dot(normalize(_surface.normal), normalize(_surface.view)));
+            _output.color.rgb *= (0.18 + pow(rim, 2.2) * 1.9);
+            """,
+        ]
+        return material
+    }()
+
     func makeNode(for kind: CollectibleKind) -> SCNNode {
         let key: String
         switch kind {
