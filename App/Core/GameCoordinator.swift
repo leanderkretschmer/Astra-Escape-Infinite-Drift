@@ -31,6 +31,8 @@ final class GameCoordinator {
     }
 
     let upgrades: UpgradeManager
+    /// Werbung (Rewarded/Interstitial). Entwicklung: Mock mit Overlay; produktiv: AdMob.
+    let ads = AdsManager()
 
     init(upgrades: UpgradeManager) {
         self.upgrades = upgrades

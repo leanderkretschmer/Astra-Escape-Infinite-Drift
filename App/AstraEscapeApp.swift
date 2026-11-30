@@ -36,7 +36,9 @@ struct RootView: View {
         .fullScreenCover(isPresented: $coordinator.isShopOpen) {
             UpgradeShopView()
                 .statusBarHidden()
+                .overlay { MockAdOverlay(ads: coordinator.ads) }
         }
+        .overlay { MockAdOverlay(ads: coordinator.ads) }
         .onAppear {
             Haptics.prepare()
             applyDebugLaunchArguments()
