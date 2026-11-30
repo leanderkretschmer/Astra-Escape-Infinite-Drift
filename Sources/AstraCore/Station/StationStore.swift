@@ -51,6 +51,8 @@ public struct StationSave: Codable, Sendable, Equatable {
     var missions: [StationMission] = []
     /// Anzahl gestarteter Spacewalks insgesamt (für Seeds).
     var spacewalkCounter = 0
+    /// Stationsnotfälle (optional, damit ältere Spielstände weiter dekodieren).
+    var incidents: IncidentState?
 
     public init() {}
 }

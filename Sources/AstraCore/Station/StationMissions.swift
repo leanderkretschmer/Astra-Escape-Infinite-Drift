@@ -118,6 +118,10 @@ public struct SpacewalkPlan: Sendable, Equatable, Codable {
     public let repairSpeedMultiplier: Float
     /// Schrott-Multiplikator (Bergungsbucht × Hangar).
     public let scrapMultiplier: Float
+    /// Notfall-Einsatz: ID des Hüllenbruchs, der repariert werden muss (sonst freiwilliger Ausflug).
+    public var incidentID: Int? = nil
+    /// Einschlagstelle des Notfalls.
+    public var breachSite: IncidentSite? = nil
 }
 
 public enum SpacewalkRules {
