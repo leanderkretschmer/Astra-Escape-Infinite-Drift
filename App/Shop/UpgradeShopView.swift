@@ -8,6 +8,7 @@ struct UpgradeShopView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var category: UpgradeCategory = .suit
     @State private var feedback: ShopFeedback?
+    @State private var isAdInProgress = false
 
     private var upgrades: UpgradeManager { coordinator.upgrades }
 
@@ -27,7 +28,9 @@ struct UpgradeShopView: View {
                             nextPrice: upgrades.nextPrice(for: definition.id),
                             wallet: upgrades.wallet,
                             isHighlighted: feedback?.id == definition.id,
-                            onBuy: { buy(definition) }
+                            adOffer: adOffer(for: definition),
+                            onBuy: { buy(definition) },
+                            onAdOffer: { redeemAdOffer(for: definition) }
                         )
                     }
                 }
@@ -124,6 +127,46 @@ struct UpgradeShopView: View {
         }
     }
 
+    // MARK: Werbe-Angebote (wenn das Geld nicht reicht)
+
+    private func adOffer(for definition: UpgradeDefinition) -> AdOffer? {
+        guard let price = upgrades.nextPrice(for: definition.id), !upgrades.wallet.canAfford(price) else { return nil }
+        let nextLevel = upgrades.level(of: definition.id) + 1
+        if nextLevel <= AdRewardLimiter.adUpgradeMaxLevel, AdRewardLimiter.canUse(.adUpgrade) {
+            return .freeUpgrade(remainingToday: AdRewardLimiter.remaining(.adUpgrade))
+        }
+        let missing = upgrades.wallet.missing(for: price)
+        if missing.credits > 0, AdRewardLimiter.canUse(.coinTopUp) {
+            return .topUp(credits: AdRewardLimiter.topUpAmount(missing: missing.credits, price: price.credits),
+                          remainingToday: AdRewardLimiter.remaining(.coinTopUp))
+        }
+        return nil
+    }
+
+    private func redeemAdOffer(for definition: UpgradeDefinition) {
+        guard let offer = adOffer(for: definition), !isAdInProgress else { return }
+        isAdInProgress = true
+        Task {
+            switch offer {
+            case .freeUpgrade:
+                if await coordinator.ads.showRewarded(.adUpgrade) {
+                    AdRewardLimiter.record(.adUpgrade)
+                    upgrades.grantNextLevel(definition.id)
+                    Haptics.purchase()
+                    show(.init(id: definition.id, message: "\(definition.title) → Stufe \(upgrades.level(of: definition.id))", isError: false))
+                }
+            case .topUp(let credits, _):
+                if await coordinator.ads.showRewarded(.coinTopUp) {
+                    AdRewardLimiter.record(.coinTopUp)
+                    upgrades.deposit(credits: credits)
+                    Haptics.purchase()
+                    show(.init(id: definition.id, message: "+\(credits) Credits erhalten", isError: false))
+                }
+            }
+            isAdInProgress = false
+        }
+    }
+
     private func show(_ value: ShopFeedback) {
         feedback = value
         Task {
@@ -131,6 +174,12 @@ struct UpgradeShopView: View {
             if feedback == value { feedback = nil }
         }
     }
+}
+
+/// Werbe-Angebot auf einer Upgrade-Karte, wenn das Guthaben nicht reicht.
+enum AdOffer: Equatable {
+    case freeUpgrade(remainingToday: Int)
+    case topUp(credits: Int, remainingToday: Int)
 }
 
 struct ShopFeedback: Equatable {
@@ -179,7 +228,9 @@ struct UpgradeCard: View {
     let nextPrice: Price?
     let wallet: Wallet
     let isHighlighted: Bool
+    var adOffer: AdOffer? = nil
     let onBuy: () -> Void
+    var onAdOffer: () -> Void = {}
 
     private var isMaxed: Bool { nextPrice == nil }
     private var canAfford: Bool { nextPrice.map(wallet.canAfford) ?? false }
@@ -197,6 +248,8 @@ struct UpgradeCard: View {
                     HStack {
                         Text(definition.title)
                             .font(.system(size: 17, weight: .bold, design: .rounded))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                             .foregroundStyle(Theme.textPrimary)
                         Spacer(minLength: 8)
                         LevelPips(level: level, maxLevel: definition.maxLevel)
@@ -212,6 +265,32 @@ struct UpgradeCard: View {
                 effectRow
                 Spacer(minLength: 8)
                 buyButton
+            }
+
+            if let adOffer {
+                Button(action: onAdOffer) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "play.rectangle.fill")
+                        switch adOffer {
+                        case .freeUpgrade(let remaining):
+                            Text("Gratis-Stufe per Werbung").lineLimit(1).minimumScaleFactor(0.8)
+                            Spacer(minLength: 4)
+                            Text("\(remaining)× heute").foregroundStyle(Theme.textSecondary)
+                        case .topUp(let credits, let remaining):
+                            Text("+\(credits) Credits per Werbung").lineLimit(1).minimumScaleFactor(0.8)
+                            Spacer(minLength: 4)
+                            Text("\(remaining)× heute").foregroundStyle(Theme.textSecondary)
+                        }
+                    }
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.credit)
+                    .padding(.horizontal, 14)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(Theme.credit.opacity(0.1), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Theme.credit.opacity(0.5), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(14)
@@ -300,7 +379,7 @@ private struct LevelPips: View {
             ForEach(0..<maxLevel, id: \.self) { index in
                 RoundedRectangle(cornerRadius: 2)
                     .fill(index < level ? Theme.accent : Theme.textSecondary.opacity(0.25))
-                    .frame(width: 12, height: 6)
+                    .frame(width: maxLevel > 6 ? 7 : 12, height: 6)
             }
         }
         .animation(.snappy, value: level)

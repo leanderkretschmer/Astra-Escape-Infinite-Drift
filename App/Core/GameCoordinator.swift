@@ -9,6 +9,9 @@ enum ControlScheme: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
     var title: String { self == .drag ? "Ziehen" : "Joystick" }
+
+    /// Faktor für die Steuer-Empfindlichkeit (1 = Standard).
+    static let sensitivityRange: ClosedRange<Float> = 0.6...1.8
 }
 
 /// Oberste Zustandsmaschine des Spiels (UI-Flow):
@@ -30,6 +33,11 @@ final class GameCoordinator {
         didSet { UserDefaults.standard.set(controlScheme.rawValue, forKey: "astra.controls") }
     }
 
+    /// Steuer-Empfindlichkeit im Escape-Run (1 = Standard).
+    var steeringSensitivity: Float {
+        didSet { UserDefaults.standard.set(steeringSensitivity, forKey: "astra.sensitivity") }
+    }
+
     let upgrades: UpgradeManager
     /// Werbung (Rewarded/Interstitial). Entwicklung: Mock mit Overlay; produktiv: AdMob.
     let ads = AdsManager()
@@ -37,6 +45,8 @@ final class GameCoordinator {
     init(upgrades: UpgradeManager) {
         self.upgrades = upgrades
         controlScheme = ControlScheme(rawValue: UserDefaults.standard.string(forKey: "astra.controls") ?? "") ?? .drag
+        let storedSensitivity = UserDefaults.standard.float(forKey: "astra.sensitivity")
+        steeringSensitivity = storedSensitivity > 0 ? storedSensitivity : 1
     }
 
     static func live() -> GameCoordinator {

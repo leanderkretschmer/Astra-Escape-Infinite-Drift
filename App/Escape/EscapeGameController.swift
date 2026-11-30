@@ -16,8 +16,18 @@ final class EscapeHUD {
         case countdown(Int)
         case running
         case paused
+        /// Nach dem Crash: Angebot zum Weiterfliegen (Werbung oder Schrott), läuft ab.
+        case reviveOffer(secondsLeft: Int)
         case gameOver(RunStats, newHighscore: Bool)
     }
+
+    /// Credits des Runs wurden per Werbung verdoppelt.
+    var creditsDoubled = false
+    /// Läuft gerade eine Werbung? (Buttons sperren)
+    var isAdInProgress = false
+    /// Schrottkosten für das Weiterfliegen ohne Werbung.
+    var reviveScrapCost = 0
+    var canAffordScrapRevive = false
 
     var phase: Phase = .countdown(3)
     var score = 0
@@ -44,10 +54,20 @@ final class EscapeGameController {
     private var countdown: Float = 3
     private var hudTimer: Float = 0
     private var gameOverDelay: Float = 0
+    private var reviveTimer: Float = 0
     private let onFinish: (RunStats) -> Bool
+    private let ads: AdsManager
+    private let upgrades: UpgradeManager
 
-    init(loadout: RunLoadout, onFinish: @escaping (RunStats) -> Bool) {
+    /// Sekunden, die das Weiterfliegen-Angebot stehen bleibt.
+    static let reviveOfferSeconds: Float = 6
+    /// Wiederbelebungen pro Run (die erste per Werbung oder Schrott).
+    static let maxRevives = 1
+
+    init(loadout: RunLoadout, ads: AdsManager, upgrades: UpgradeManager, onFinish: @escaping (RunStats) -> Bool) {
         self.loadout = loadout
+        self.ads = ads
+        self.upgrades = upgrades
         self.onFinish = onFinish
         simulation = EscapeSimulation(loadout: loadout)
         loop = FrameLoop { [weak self] dt in self?.frame(dt) }
@@ -91,6 +111,17 @@ final class EscapeGameController {
             }
             renderer.sync(simulation, deltaTime: dt)
             return
+        case .reviveOffer:
+            // Countdown läuft nicht weiter, solange die Werbung spielt
+            guard !hud.isAdInProgress else { return }
+            reviveTimer -= dt
+            let shown = max(0, Int(ceil(reviveTimer)))
+            if reviveTimer <= 0 {
+                finishRun()
+            } else if hud.phase != .reviveOffer(secondsLeft: shown) {
+                hud.phase = .reviveOffer(secondsLeft: shown)
+            }
+            return
         case .gameOver:
             // Szene läuft weiter (Explosion, Trümmer), Simulation steht.
             return
@@ -121,11 +152,92 @@ final class EscapeGameController {
         if simulation.isGameOver {
             gameOverDelay += dt
             if gameOverDelay > 0.9 {
-                let stats = simulation.stats
-                let isNewHighscore = onFinish(stats)
+                gameOverDelay = 0
                 publishHUD()
-                hud.phase = .gameOver(stats, newHighscore: isNewHighscore)
+                if simulation.revivesUsed < Self.maxRevives {
+                    offerRevive()
+                } else {
+                    finishRun()
+                }
             }
+        }
+    }
+
+    // MARK: - Weiterfliegen
+
+    private func offerRevive() {
+        reviveTimer = Self.reviveOfferSeconds
+        // Schrott-Preis wächst mit der Distanz (lange Runs sind wertvoller)
+        hud.reviveScrapCost = 3 + Int(simulation.stats.distance / 2_500)
+        hud.canAffordScrapRevive = upgrades.wallet.scrap >= hud.reviveScrapCost
+        hud.phase = .reviveOffer(secondsLeft: Int(Self.reviveOfferSeconds))
+    }
+
+    /// „Weiterfliegen“ per Belohnungs-Werbung.
+    func reviveWithAd() {
+        guard case .reviveOffer = hud.phase, !hud.isAdInProgress else { return }
+        hud.isAdInProgress = true
+        Task {
+            let rewarded = await ads.showRewarded(.revive)
+            hud.isAdInProgress = false
+            if rewarded { revive() }
+        }
+    }
+
+    /// „Weiterfliegen“ gegen Schrott.
+    func reviveWithScrap() {
+        guard case .reviveOffer = hud.phase,
+              upgrades.spend(Price(scrap: hud.reviveScrapCost)) else { return }
+        revive()
+    }
+
+    /// Angebot ausschlagen.
+    func declineRevive() {
+        guard case .reviveOffer = hud.phase else { return }
+        finishRun()
+    }
+
+    private func revive() {
+        simulation.revive()
+        renderer.playerRevived(at: simulation.movement.state.position3D)
+        input = .none
+        countdown = 3
+        hud.phase = .countdown(3)
+    }
+
+    private func finishRun() {
+        let stats = simulation.stats
+        let isNewHighscore = onFinish(stats)
+        publishHUD()
+        hud.phase = .gameOver(stats, newHighscore: isNewHighscore)
+    }
+
+    // MARK: - Game Over
+
+    /// Credits des Runs per Werbung verdoppeln (einmal).
+    func doubleCreditsWithAd() {
+        guard case .gameOver(let stats, _) = hud.phase, !hud.creditsDoubled,
+              !hud.isAdInProgress, stats.credits > 0 else { return }
+        hud.isAdInProgress = true
+        Task {
+            let rewarded = await ads.showRewarded(.doubleRunCredits)
+            hud.isAdInProgress = false
+            if rewarded {
+                upgrades.deposit(credits: stats.credits)
+                hud.creditsDoubled = true
+                Haptics.purchase()
+            }
+        }
+    }
+
+    /// Run verlassen (Neustart/Hub). Zeigt gelegentlich eine Vollbild-Werbung davor.
+    func leave(then action: @escaping @MainActor () -> Void) {
+        guard !hud.isAdInProgress else { return }
+        hud.isAdInProgress = true
+        Task {
+            await ads.runFinished()
+            hud.isAdInProgress = false
+            action()
         }
     }
 

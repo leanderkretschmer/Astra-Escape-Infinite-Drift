@@ -14,20 +14,35 @@ struct EscapeView: View {
             if let controller {
                 SceneKitView(scene: controller.renderer.scene, pointOfView: controller.renderer.cameraNode)
                     .ignoresSafeArea()
-                EscapeControlLayer(controller: controller, scheme: coordinator.controlScheme)
+                EscapeControlLayer(
+                    controller: controller,
+                    scheme: coordinator.controlScheme,
+                    sensitivity: coordinator.steeringSensitivity
+                )
                     .ignoresSafeArea()
                 EscapeHUDView(hud: controller.hud, onPause: controller.pause)
                 EscapeOverlayView(
                     hud: controller.hud,
-                    onResume: controller.resume,
-                    onRetry: coordinator.startEscape,
-                    onHub: coordinator.returnToHub
+                    actions: .init(
+                        resume: controller.resume,
+                        retry: { controller.leave(then: coordinator.startEscape) },
+                        hub: { controller.leave(then: coordinator.returnToHub) },
+                        quit: coordinator.returnToHub,
+                        reviveWithAd: controller.reviveWithAd,
+                        reviveWithScrap: controller.reviveWithScrap,
+                        declineRevive: controller.declineRevive,
+                        doubleCredits: controller.doubleCreditsWithAd
+                    )
                 )
             }
         }
         .onAppear {
             if controller == nil {
-                controller = EscapeGameController(loadout: loadout) { [coordinator] stats in
+                controller = EscapeGameController(
+                    loadout: loadout,
+                    ads: coordinator.ads,
+                    upgrades: coordinator.upgrades
+                ) { [coordinator] stats in
                     coordinator.finishRun(stats)
                 }
             }
@@ -48,6 +63,8 @@ struct EscapeView: View {
 struct EscapeControlLayer: View {
     let controller: EscapeGameController
     let scheme: ControlScheme
+    /// 1 = Standard; höher = weniger Fingerweg für dieselbe Strecke.
+    let sensitivity: Float
 
     @State private var dragAnchor: (touch: CGPoint, player: SIMD2<Float>)?
     @State private var joystickOrigin: CGPoint?
@@ -77,7 +94,7 @@ struct EscapeControlLayer: View {
                     dragAnchor = anchor
                     // Eine Wischbewegung über ~70 % der Bildschirmbreite deckt die ganze Ebene ab.
                     let half = controller.planeHalfExtents
-                    let pointsPerMeter = Float(size.width) * 0.7 / (2 * half.x)
+                    let pointsPerMeter = Float(size.width) * 0.7 / (2 * half.x) / max(sensitivity, 0.1)
                     let delta = SIMD2<Float>(
                         Float(value.location.x - anchor.touch.x),
                         -Float(value.location.y - anchor.touch.y)
@@ -97,7 +114,7 @@ struct EscapeControlLayer: View {
                     let clamped = min(length, joystickRadius)
                     joystickOffset = CGSize(width: dx / length * clamped, height: dy / length * clamped)
                     // Kleine Totzone gegen Zittern
-                    let magnitude = clamped < 6 ? 0 : clamped / joystickRadius
+                    let magnitude = clamped < 6 ? 0 : min(1, clamped / joystickRadius * CGFloat(sensitivity))
                     controller.input = .direction(SIMD2(Float(dx / length * magnitude), Float(-dy / length * magnitude)))
                 }
             }

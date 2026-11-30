@@ -99,12 +99,22 @@ struct PowerUpChip: View {
     }
 }
 
-/// Countdown, Pause-Menü und Game-Over-Bildschirm.
+/// Countdown, Pause-Menü, Weiterfliegen-Angebot und Game-Over-Bildschirm.
 struct EscapeOverlayView: View {
+    struct Actions {
+        let resume: () -> Void
+        let retry: () -> Void
+        let hub: () -> Void
+        /// Run sofort abbrechen (Pause-Menü, ohne Interstitial)
+        let quit: () -> Void
+        let reviveWithAd: () -> Void
+        let reviveWithScrap: () -> Void
+        let declineRevive: () -> Void
+        let doubleCredits: () -> Void
+    }
+
     let hud: EscapeHUD
-    let onResume: () -> Void
-    let onRetry: () -> Void
-    let onHub: () -> Void
+    let actions: Actions
 
     var body: some View {
         ZStack {
@@ -127,27 +137,37 @@ struct EscapeOverlayView: View {
                 .animation(.snappy, value: value)
 
             case .paused:
-                VStack(spacing: 18) {
-                    Text("Pausiert")
-                        .font(.system(size: 30, weight: .bold, design: .rounded))
-                        .foregroundStyle(Theme.textPrimary)
-                    Button("Weiterfliegen", action: onResume)
-                        .buttonStyle(HoloButtonStyle())
-                    Button("Run abbrechen", action: onHub)
-                        .font(.system(size: 16, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(minHeight: 44)
-                }
-                .padding(28)
-                .panel(cornerRadius: 24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Theme.void.opacity(0.55))
-
-            case .gameOver(let stats, let newHighscore):
-                GameOverPanel(stats: stats, isNewHighscore: newHighscore, onRetry: onRetry, onHub: onHub)
+                PausePanel(onResume: actions.resume, onQuit: actions.quit)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Theme.void.opacity(0.6))
-                    .transition(.opacity)
+
+            case .reviveOffer(let secondsLeft):
+                RevivePanel(
+                    secondsLeft: secondsLeft,
+                    scrapCost: hud.reviveScrapCost,
+                    canAffordScrap: hud.canAffordScrapRevive,
+                    isAdInProgress: hud.isAdInProgress,
+                    onAd: actions.reviveWithAd,
+                    onScrap: actions.reviveWithScrap,
+                    onDecline: actions.declineRevive
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.void.opacity(0.55))
+                .transition(.opacity)
+
+            case .gameOver(let stats, let newHighscore):
+                GameOverPanel(
+                    stats: stats,
+                    isNewHighscore: newHighscore,
+                    creditsDoubled: hud.creditsDoubled,
+                    isAdInProgress: hud.isAdInProgress,
+                    onDouble: actions.doubleCredits,
+                    onRetry: actions.retry,
+                    onHub: actions.hub
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.void.opacity(0.6))
+                .transition(.opacity)
 
             case .running:
                 EmptyView()
@@ -157,9 +177,128 @@ struct EscapeOverlayView: View {
     }
 }
 
+/// Pause mit Steuerungs-Einstellungen (Schema + Empfindlichkeit).
+private struct PausePanel: View {
+    @Environment(GameCoordinator.self) private var coordinator
+    let onResume: () -> Void
+    let onQuit: () -> Void
+
+    var body: some View {
+        @Bindable var coordinator = coordinator
+        VStack(spacing: 18) {
+            Text("Pausiert")
+                .font(.system(size: 30, weight: .bold, design: .rounded))
+                .foregroundStyle(Theme.textPrimary)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Steuerung")
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .textCase(.uppercase)
+                    .tracking(1.2)
+                    .foregroundStyle(Theme.textSecondary)
+                Picker("Steuerung", selection: $coordinator.controlScheme) {
+                    ForEach(ControlScheme.allCases) { scheme in
+                        Text(scheme.title).tag(scheme)
+                    }
+                }
+                .pickerStyle(.segmented)
+                HStack {
+                    Image(systemName: "tortoise.fill").foregroundStyle(Theme.textSecondary)
+                    Slider(value: $coordinator.steeringSensitivity, in: ControlScheme.sensitivityRange)
+                        .tint(Theme.accent)
+                        .accessibilityLabel("Empfindlichkeit")
+                    Image(systemName: "hare.fill").foregroundStyle(Theme.textSecondary)
+                }
+            }
+            .frame(maxWidth: 300)
+
+            Button("Weiterfliegen", action: onResume)
+                .buttonStyle(HoloButtonStyle())
+            Button("Run abbrechen", action: onQuit)
+                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                .foregroundStyle(Theme.textSecondary)
+                .frame(minHeight: 44)
+        }
+        .padding(28)
+        .panel(cornerRadius: 24)
+        .padding(.horizontal, 16)
+    }
+}
+
+/// „Weiterfliegen?“ – Werbung (kostenlos) oder Schrott, mit ablaufendem Ring.
+private struct RevivePanel: View {
+    let secondsLeft: Int
+    let scrapCost: Int
+    let canAffordScrap: Bool
+    let isAdInProgress: Bool
+    let onAd: () -> Void
+    let onScrap: () -> Void
+    let onDecline: () -> Void
+
+    var body: some View {
+        VStack(spacing: 18) {
+            ZStack {
+                Circle()
+                    .stroke(Theme.textSecondary.opacity(0.2), lineWidth: 8)
+                Circle()
+                    .trim(from: 0, to: CGFloat(secondsLeft) / CGFloat(EscapeGameController.reviveOfferSeconds))
+                    .stroke(Theme.accent, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(.linear(duration: 1), value: secondsLeft)
+                Text("\(secondsLeft)")
+                    .font(.hud(34, weight: .black))
+                    .foregroundStyle(Theme.textPrimary)
+                    .contentTransition(.numericText(countsDown: true))
+            }
+            .frame(width: 92, height: 92)
+
+            VStack(spacing: 4) {
+                Text("Weiterfliegen?")
+                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.textPrimary)
+                Text("Dein Run und deine Ausbeute bleiben erhalten.")
+                    .font(.system(size: 14, design: .rounded))
+                    .foregroundStyle(Theme.textSecondary)
+                    .multilineTextAlignment(.center)
+            }
+
+            Button(action: onAd) {
+                Label("Werbung ansehen", systemImage: "play.rectangle.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(HoloButtonStyle())
+            .disabled(isAdInProgress)
+
+            Button(action: onScrap) {
+                HStack(spacing: 8) {
+                    Text("Für")
+                    CurrencyLabel(kind: .scrap, amount: scrapCost, size: 16)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(HoloButtonStyle(tint: Theme.panelRaised, foreground: Theme.textPrimary))
+            .disabled(!canAffordScrap || isAdInProgress)
+            .opacity(canAffordScrap ? 1 : 0.45)
+
+            Button("Nein danke", action: onDecline)
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .foregroundStyle(Theme.textSecondary)
+                .frame(minHeight: 44)
+                .disabled(isAdInProgress)
+        }
+        .padding(24)
+        .frame(maxWidth: 340)
+        .panel(cornerRadius: 28)
+        .padding(.horizontal, 16)
+    }
+}
+
 struct GameOverPanel: View {
     let stats: RunStats
     let isNewHighscore: Bool
+    let creditsDoubled: Bool
+    let isAdInProgress: Bool
+    let onDouble: () -> Void
     let onRetry: () -> Void
     let onHub: () -> Void
 
@@ -180,12 +319,34 @@ struct GameOverPanel: View {
             }
 
             HStack(spacing: 24) {
-                CurrencyLabel(kind: .credits, amount: stats.credits, size: 20)
+                CurrencyLabel(kind: .credits, amount: creditsDoubled ? stats.credits * 2 : stats.credits, size: 20)
                 CurrencyLabel(kind: .scrap, amount: stats.scrap, size: 20)
             }
             .padding(.vertical, 12)
             .padding(.horizontal, 20)
             .background(Theme.panelRaised, in: Capsule())
+            .animation(.snappy, value: creditsDoubled)
+
+            if stats.credits > 0 {
+                if creditsDoubled {
+                    Label("Credits verdoppelt", systemImage: "checkmark.seal.fill")
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Theme.credit)
+                        .frame(minHeight: 50)
+                } else {
+                    Button(action: onDouble) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "play.rectangle.fill")
+                            Text("Credits verdoppeln")
+                            Text("+\(stats.credits)")
+                                .foregroundStyle(Theme.void.opacity(0.7))
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(HoloButtonStyle(tint: Theme.credit))
+                    .disabled(isAdInProgress)
+                }
+            }
 
             VStack(spacing: 10) {
                 Button(action: onRetry) {
@@ -200,6 +361,7 @@ struct GameOverPanel: View {
                 }
                 .buttonStyle(HoloButtonStyle(tint: Theme.panelRaised, foreground: Theme.textPrimary))
             }
+            .disabled(isAdInProgress)
         }
         .padding(24)
         .frame(maxWidth: 360)

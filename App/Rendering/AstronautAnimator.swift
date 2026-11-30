@@ -125,7 +125,8 @@ final class AstronautAnimator {
                 + SIMD3(lateral.y * 0.25 - 0.3 * streamline, 0, side * (balance + sway) - side * 0.18 * streamline)
             elbow.simdEulerAngles = (base[elbow] ?? .zero) + SIMD3(-0.25 * streamline, 0, 0)
         }
-        rig.head.simdEulerAngles = (base[rig.head] ?? .zero) + SIMD3(-lateral.y * 0.12, -lateral.x * 0.2, 0)
+        // Kopf in den Nacken, damit der Blick beim Kopfüber-Flug nach vorn geht
+        rig.head.simdEulerAngles = (base[rig.head] ?? .zero) + SIMD3(0.75 - lateral.y * 0.12, -lateral.x * 0.2, 0)
         rig.pose.simdPosition.y = basePoseY + sin(time * 1.4) * 0.03
     }
 }

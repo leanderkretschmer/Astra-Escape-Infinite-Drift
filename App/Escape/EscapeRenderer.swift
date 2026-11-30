@@ -24,15 +24,21 @@ final class EscapeRenderer {
     private var obstaclePool: [String: [SCNNode]] = [:]
     private var collectiblePool: [String: [SCNNode]] = [:]
     private var cameraShake: Float = 0
-    /// Vertikaler Bildwinkel. Vertikal statt horizontal, damit der Astronaut im
-    /// Hochformat groß genug bleibt (horizontal 74° ergab vertikal >110°).
-    private var fov: CGFloat = 70
+    /// Vertikaler Bildwinkel (vertikal, damit das Hochformat nicht extrem weitwinklig wird).
+    private var fov: CGFloat = 60
     /// Geglättete Kamera-Grundposition (ohne Shake).
-    private var cameraBase = SIMD3<Float>(0, 1.2, 5)
+    private var cameraBase = SIMD3<Float>(0, 4.2, 7.5)
 
-    /// Abstand hinter dem Spieler und Höhe darüber.
-    private let cameraDistance: Float = 5.6
-    private let cameraHeight: Float = 1.25
+    /// Vogelperspektive: Kamera schräg über und hinter dem Spieler. Der Astronaut sitzt im
+    /// unteren Bilddrittel, der Großteil des Bildes zeigt den Weg voraus.
+    private let cameraDistance: Float = 7.5
+    private let cameraHeight: Float = 4.2
+    /// Blickpunkt so weit voraus.
+    private let lookAheadZ: Float = -14
+    /// Grundneigung des Körpers: kopfüber nach vorn (Superheldenflug), leicht angehoben.
+    private let flightPitch: Float = -1.38
+    /// Knoten, an denen die Jetpack-Flammen hängen (für die Ausstoßrichtung).
+    private var thrusterEmitters: [(SCNNode, SCNParticleSystem)] = []
 
     /// Ab hier werden neue Objekte eingeblendet (verdeckt das Auftauchen am Spawn-Horizont).
     private let fadeStartZ: Float = -168
@@ -61,6 +67,11 @@ final class EscapeRenderer {
         addLights()
 
         scene.rootNode.addChildNode(player.root)
+        player.root.enumerateHierarchy { node, _ in
+            for system in node.particleSystems ?? [] where self.player.thrusters.contains(where: { $0 === system }) {
+                self.thrusterEmitters.append((node, system))
+            }
+        }
 
         planet.position = SCNVector3(30, 60, -520)
         planet.scale = SCNVector3(40, 40, 40)
@@ -128,42 +139,49 @@ final class EscapeRenderer {
 
         // Spieler
         player.root.simdPosition = state.position3D
-        player.body.simdEulerAngles = SIMD3(-0.25 + state.pitch, 0, state.bank)
+        // Kopfüber nach vorn: erst nach vorn kippen, dann um die Flugachse rollen
+        let pitch = simd_quatf(angle: flightPitch + state.pitch * 0.9, axis: [1, 0, 0])
+        let roll = simd_quatf(angle: state.bank * 1.1, axis: [0, 0, 1])
+        player.body.simdOrientation = roll * pitch
         player.shield.isHidden = !simulation.powerUps.isActive(.shield) && simulation.invulnerability <= 0
         let boosting = simulation.powerUps.isActive(.boost)
         for flame in player.thrusters {
             flame.birthRate = boosting ? 320 : 140
             flame.particleVelocity = boosting ? 7 : 3
         }
+        // Flammen immer nach hinten (Welt +Z, leicht nach oben) ausstoßen – unabhängig von der Körperlage
+        for (node, system) in thrusterEmitters {
+            let local = node.simdConvertVector(simd_normalize(SIMD3<Float>(0, 0.12, 1)), from: nil)
+            system.emittingDirection = SCNVector3(local)
+        }
         let lateralMax = max(simulation.movement.lateralMaxSpeed, 0.01)
         playerAnimator.updateFlight(deltaTime: dt, lateral: state.velocity / lateralMax, boost: boosting)
 
-        // Kamera: Die Spielerbewegung ist bereits träge geglättet, daher folgt die Kamera direkt
-        // (90 % seitlich, 85 % vertikal) ohne eigene Verzögerung. Der Astronaut bleibt so im
-        // schmalen Hochformat nahe der Bildmitte; der Rest-Versatz macht Ausweichen sichtbar.
-        cameraBase = SIMD3(
-            state.position.x * 0.9,
-            state.position.y * 0.85 + cameraHeight,
+        // Kamera (Vogelperspektive): seitlich eng am Spieler (85 %), vertikal leicht gedämpft (80 %),
+        // framerate-unabhängig leicht geglättet – kein Springen, Spieler bleibt im unteren Drittel.
+        let follow = SIMD3<Float>(
+            state.position.x * 0.85,
+            state.position.y * 0.8 + cameraHeight,
             cameraDistance
         )
+        let k: Float = dt == 0 ? 1 : 1 - exp(-14 * dt)
+        cameraBase = simd_mix(cameraBase, follow, SIMD3(repeating: k))
         var cameraPos = cameraBase
         cameraShake = max(0, cameraShake - dt * 2.5)
         if cameraShake > 0 {
             cameraPos += SIMD3(Float.random(in: -1...1), Float.random(in: -1...1), 0) * cameraShake * 0.2
         }
         cameraNode.simdPosition = cameraPos
-        // Blickpunkt vor dem Spieler und leicht über ihm: Spieler sitzt im unteren Drittel,
-        // der Weg voraus nimmt den Großteil des Bildes ein.
         // Up-Vektor explizit setzen: `simdLook(at:)` übernimmt sonst den aktuellen Up-Vektor
         // des Knotens, wodurch sich das Mitrollen Frame für Frame aufaddiert hätte.
         cameraNode.simdLook(
-            at: SIMD3(cameraBase.x * 1.02, cameraBase.y - cameraHeight + 0.6, -30),
+            at: SIMD3(cameraBase.x, cameraBase.y - cameraHeight - 1.0, lookAheadZ),
             up: SIMD3(0, 1, 0),
             localFront: SIMD3(0, 0, -1)
         )
         // Dezentes Mitrollen in Kurven
-        cameraNode.simdOrientation = cameraNode.simdOrientation * simd_quatf(angle: state.bank * 0.08, axis: [0, 0, 1])
-        let targetFov: CGFloat = boosting ? 80 : 70 + CGFloat(min(state.forwardSpeed / 80, 1)) * 5
+        cameraNode.simdOrientation = cameraNode.simdOrientation * simd_quatf(angle: state.bank * 0.06, axis: [0, 0, 1])
+        let targetFov: CGFloat = boosting ? 70 : 60 + CGFloat(min(state.forwardSpeed / 90, 1)) * 5
         fov += (targetFov - fov) * CGFloat(1 - exp(-3 * dt))
         cameraNode.camera?.fieldOfView = fov
 
@@ -182,6 +200,13 @@ final class EscapeRenderer {
 
         syncObstacles(simulation.spawner.obstacles)
         syncCollectibles(simulation.spawner.collectibles)
+    }
+
+    /// Nach einer Wiederbelebung: Astronaut wieder einblenden, Schild-Blitz.
+    func playerRevived(at position: SIMD3<Float>) {
+        player.body.isHidden = false
+        burst(at: position, color: UIColor(Theme.color(for: .shield)), count: 200, speed: 10)
+        cameraShake = 0.3
     }
 
     private func fadeOpacity(z: Float) -> CGFloat {
