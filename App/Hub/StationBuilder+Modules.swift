@@ -136,7 +136,8 @@ extension StationBuilder {
                 at: [cx, height - 0.08, beamZ])
             beamZ += 2
         }
-        add(SCNBox(width: CGFloat(depth - 1.4), height: 0.04, length: 0.5, chamferRadius: 0.02), material: warmLight,
+        add(SCNBox(width: CGFloat(depth - 1.4), height: 0.04, length: 0.5, chamferRadius: 0.02),
+            material: emissive(UIColor(red: 0.55, green: 0.53, blue: 0.48, alpha: 1)),
             at: [cx, height - 0.02, cz])
         add(SCNBox(width: 0.04, height: 0.05, length: CGFloat(length - 0.4), chamferRadius: 0), material: cyanLight,
             at: [s * (outer - 0.02), 2.4, cz])
@@ -160,18 +161,22 @@ extension StationBuilder {
             buildObservatory(room, level: level)
         }
 
-        // Raumlicht (wirkt nur auf die Raumgeometrie und den Astronauten)
+        // Raumlicht: kurze Reichweite und tief im Raum, damit es nicht in den Korridor strahlt
+        // (die Kategorie-Maske allein reicht bei SceneKit nicht zuverlässig)
         let light = SCNLight()
         light.type = .omni
-        light.color = tint
-        light.intensity = 650
-        light.attenuationStartDistance = 1
-        light.attenuationEndDistance = CGFloat(max(depth, length) + 1)
+        light.color = tint.blended(with: .white, amount: 0.55)
+        light.intensity = 230
+        light.attenuationStartDistance = 0.5
+        light.attenuationEndDistance = 4.0
+        light.attenuationFalloffExponent = 1.5
         light.categoryBitMask = Self.roomLightCategory | 1
-        let lightNode = SCNNode()
-        lightNode.light = light
-        lightNode.simdPosition = [cx, height - 0.4, cz]
-        dynamicRoot.addChildNode(lightNode)
+        for z in stride(from: room.roomZ.lowerBound + length / 4, through: room.roomZ.upperBound, by: length / 2) {
+            let lightNode = SCNNode()
+            lightNode.light = light
+            lightNode.simdPosition = [s * 7.3, height - 0.5, z]
+            dynamicRoot.addChildNode(lightNode)
+        }
     }
 
     // MARK: Hydroponik: Pflanzenwannen unter violettem Wachstumslicht
@@ -181,7 +186,7 @@ extension StationBuilder {
         let soil = pbr(color: UIColor(red: 0.18, green: 0.12, blue: 0.08, alpha: 1), roughness: 1, metal: 0)
         let leaf = pbr(color: UIColor(red: 0.25, green: 0.7, blue: 0.3, alpha: 1), roughness: 0.7, metal: 0)
         let leafLight = pbr(color: UIColor(red: 0.45, green: 0.85, blue: 0.35, alpha: 1), roughness: 0.7, metal: 0)
-        let grow = emissive(UIColor(red: 0.95, green: 0.45, blue: 1, alpha: 1))
+        let grow = emissive(UIColor(red: 0.6, green: 0.28, blue: 0.65, alpha: 1))
         var rng = SplitMix64(seed: 77)
 
         // Zwei lange Wannen entlang der Seitenwände (in X-Richtung), Anzahl Pflanzen wächst mit der Stufe
@@ -461,5 +466,16 @@ extension StationBuilder {
         add(SCNBox(width: 0.1, height: 0.7, length: 0.55, chamferRadius: 0.05), material: fabric, at: chair + [-s * 0.27, 0.88, 0])
         colliders.append(FloorRect(x: s > 0 ? 7.25...7.95 : -7.95...(-7.25), z: (chair.z - 0.35)...(chair.z + 0.35)))
         _ = level
+    }
+}
+
+private extension UIColor {
+    func blended(with other: UIColor, amount: CGFloat) -> UIColor {
+        var (r1, g1, b1, a1): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+        var (r2, g2, b2, a2): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+        getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+        other.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+        return UIColor(red: r1 + (r2 - r1) * amount, green: g1 + (g2 - g1) * amount,
+                       blue: b1 + (b2 - b1) * amount, alpha: 1)
     }
 }

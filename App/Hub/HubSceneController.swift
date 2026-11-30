@@ -425,6 +425,8 @@ final class HubSceneController {
         updateCamera(dt)
         updateNearbyConsole()
 
+        fadeNearMarkers()
+
         mapTimer += dt
         if mapTimer > 0.1 || dt == 0 {
             mapTimer = 0
@@ -436,6 +438,15 @@ final class HubSceneController {
         // Notbeleuchtung pulsiert – die Station ist beschädigt
         let t = Float(CACurrentMediaTime())
         alarmLight?.intensity = CGFloat(30 + 150 * max(0, sin(t * 2.2)))
+    }
+
+    /// Marker direkt vor der Kamera ausblenden (sonst füllen sie den Bildschirm).
+    private func fadeNearMarkers() {
+        let camera = cameraNode.simdPosition
+        for node in markerNodes.values {
+            let d = simd_distance(camera, node.simdPosition)
+            node.opacity = CGFloat(simd_clamp((d - 1.6) / 1.4, 0, 1))
+        }
     }
 
     private func arrive() {
