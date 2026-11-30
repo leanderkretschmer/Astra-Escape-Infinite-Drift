@@ -234,8 +234,11 @@ struct StationTests {
         case .repairs: .repairs(10)
         case .mining: .mined(10)
         case .recycle: .recycled(20)
+        case .escapeRuns: .escapeRun(distance: 100, credits: 1)
+        case .escapeDistance: .escapeRun(distance: 50_000, credits: 0)
+        case .escapeCredits: .escapeRun(distance: 100, credits: 10_000)
         }
-        manager.record(event)
+        for _ in 0..<mission.target { manager.record(event) }
         let before = upgrades.wallet
         let reward = manager.claimMission(mission.id)
         #expect(reward != nil)
@@ -248,6 +251,24 @@ struct StationTests {
         let b = MissionGenerator.generate(daySeed: 20261130, built: [])
         #expect(a == b)
         #expect(!a.contains { $0.kind == .sensorScan || $0.kind == .recycle || $0.kind == .harvest })
+    }
+
+    @Test func escapeMissionsCount() {
+        // Über viele Tage tauchen alle drei Run-Missionen auf
+        let kinds = Set((0..<60).flatMap { MissionGenerator.generate(daySeed: UInt64(20_261_100 + $0), built: []).map(\.kind) })
+        #expect(kinds.isSuperset(of: [.escapeRuns, .escapeDistance, .escapeCredits]))
+        // Distanz zählt nur als Bestwert eines Runs, Credits werden summiert
+        var distance = StationMission(id: 0, kind: .escapeDistance, target: 3_000, progress: 0, reward: Price(credits: 1), isClaimed: false)
+        var credits = StationMission(id: 1, kind: .escapeCredits, target: 150, progress: 0, reward: Price(credits: 1), isClaimed: false)
+        let (manager, _, _, _) = make()
+        manager.debugReplaceMissions([distance, credits])
+        manager.record(.escapeRun(distance: 2_000, credits: 80))
+        manager.record(.escapeRun(distance: 2_500, credits: 80))
+        distance = manager.missions[0]; credits = manager.missions[1]
+        #expect(distance.progress == 2_500)
+        #expect(!distance.isComplete)
+        #expect(credits.progress == 150)
+        #expect(credits.isComplete)
     }
 
     @Test func stateSurvivesReload() {

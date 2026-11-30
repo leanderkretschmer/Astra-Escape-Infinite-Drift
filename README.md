@@ -9,7 +9,22 @@ open AstraEscape.xcodeproj      # Scheme "AstraEscape", iPhone-Simulator oder Ge
 swift test                      # Spiellogik-Tests (läuft auf dem Mac, ohne Simulator)
 ```
 
-Debug-Startargumente (Scheme → Run → Arguments): `-AstraStartEscape`, `-AstraOpenShop`, `-AstraDemoWallet`.
+Debug-Startargumente (Scheme → Run → Arguments), Auswahl: `-AstraStartEscape`, `-AstraAutopilot YES`,
+`-AstraOpenShop`, `-AstraDemoWallet`, `-AstraStartSpacewalk`, `-AstraUnlockAllModules [Stufe]`, `-AstraOpenModules`,
+`-AstraOpenMissions`, `-AstraOpenMinigame reactorCalibration|sensorScan`, `-AstraHubPose "x,z,yaw,pitch"`.
+
+## Spielinhalte (Stand)
+
+- **Escape-Run:** Vogelperspektive, Kopfüber-Flug, prozedurales Asteroidenfeld mit Fairness-Korridor, Power-ups
+  (Schild, ×2, EMP, Boost), Weiterfliegen per Werbung/Schrott, Credits verdoppeln
+- **Station (Hub):** begehbarer Korridor, Tap-to-Walk, Schnellzugriff, Minikarte, 5 ausbaubare Module
+  (Hydroponik, Hangar/EVA, Werkstatt, Reaktor, Observatorium) mit Echtzeit-Bau und passiver Produktion
+- **Spacewalk:** Hüllenschäden reparieren, Asteroiden abbauen, Halteleine + Sauerstoff, Tageslimit
+- **Minispiele:** Reaktor-Kalibrierung, Sensor-Scan; **tägliche Missionen** (auch für Escape-Runs)
+- **Wirtschaft:** ~100–150 Credits pro typischem Run, Upgrades bis Stufe 10, Module 2.000–31.500 Credits
+- **Werbung (vorbereitet):** `docs/Ads.md`; Ideen für Retention/Monetarisierung: `docs/Retention-und-Monetarisierung.md`
+- **Audio:** CC0-Musik und -Effekte (Quellen: `App/Audio/CREDITS.md`)
+- **Grafik:** KI-generierte Texturen (Prompts: `Tools/texture_prompts.md`), App-Icons in Code (`Tools/make_app_icon_*.py`)
 
 ---
 
@@ -73,7 +88,8 @@ App-Start ─▶ Hub (Station, TPV/FPV)
               ├─ Upgrade-Terminal ─▶ Shop (fullScreenCover) ─┬─▶ zurück zum Hub
               │                                              └─▶ „Zur Luftschleuse“ ─┐
               ├─ Luftschleuse / Schnellstart ────────────────────────────────────────┤
-              └─ Wartungsschleuse (Spacewalk – Platzhalter)                          ▼
+              ├─ Wartungsluke ──▶ Spacewalk (Reparatur/Bergbau) ──▶ Ergebnis ──▶ Hub   │
+              └─ Module/Missionen/Minispiele (Sheets über Schnellzugriff)             ▼
                                     Escape: Countdown 3‑2‑1 ─▶ Run ⇄ Pause ─▶ Crash
                                                                                 ▼
                                          Game Over (Score, Credits, Rekord) ─┬─▶ Erneut fliehen
@@ -117,7 +133,11 @@ Power-ups im Run: **Schild** (absorbiert einen Treffer), **×2 Punkte** (auch Cr
 
 ## Roadmap
 
-- [ ] Spacewalk-Modus (Hüllenreparatur, Asteroiden-Bergbau) – Konsole & `StationStats` sind vorbereitet
-- [ ] Sound/Musik (AVAudioEngine, Doppler für vorbeiziehende Asteroiden)
-- [ ] Game Center Leaderboard, Daily-Seed
-- [ ] `.usdz`-Modelle statt Primitiven, App-Icon
+- [x] Spacewalk-Modus, Stationsmodule, Minispiele, Missionen
+- [x] Sound/Musik (CC0)
+- [x] App-Icon (Haupt- und Alternativ-Icon)
+- [ ] AdMob-SDK einbinden und Anzeigenblöcke anlegen (`docs/Ads.md`)
+- [ ] Eigene Bundle-ID statt `com.example.astraescape`
+- [ ] Game Center Leaderboard, Daily-Escape-Seed, tägliche Login-Belohnung
+- [ ] Kosmetik (Anzüge, Flammen, Spuren), Werbefrei-Kauf (StoreKit 2)
+- [ ] `.usdz`-Modelle statt Primitiven

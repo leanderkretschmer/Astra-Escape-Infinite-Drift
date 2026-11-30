@@ -49,13 +49,13 @@ final class StationBuilder {
 
     // MARK: Materialien
 
-    lazy var wallMaterial = pbr(texture: StationTextures.wall, roughness: 0.5, metal: 0.15)
-    lazy var floorMaterial = pbr(texture: StationTextures.floor, roughness: 0.55, metal: 0.55)
-    lazy var darkMetal = pbr(texture: StationTextures.darkMetal, roughness: 0.45, metal: 0.8)
+    lazy var wallMaterial = pbr(texture: StationTextures.wall, normal: StationTextures.wallNormal, roughness: 0.5, metal: 0.15)
+    lazy var floorMaterial = pbr(texture: StationTextures.floor, normal: StationTextures.floorNormal, roughness: 0.55, metal: 0.55)
+    lazy var darkMetal = pbr(texture: StationTextures.darkMetal, normal: StationTextures.darkMetalNormal, roughness: 0.45, metal: 0.8)
     lazy var ribMaterial = pbr(color: UIColor(red: 0.86, green: 0.87, blue: 0.86, alpha: 1), roughness: 0.4, metal: 0.2)
     lazy var trimDark = pbr(color: UIColor(red: 0.16, green: 0.19, blue: 0.21, alpha: 1), roughness: 0.4, metal: 0.7)
     lazy var orange = pbr(color: UIColor(red: 0.85, green: 0.38, blue: 0.1, alpha: 1), roughness: 0.35, metal: 0.4)
-    lazy var crateMaterial = pbr(texture: StationTextures.crate, roughness: 0.5, metal: 0.2)
+    lazy var crateMaterial = pbr(texture: StationTextures.crate, normal: StationTextures.crateNormal, roughness: 0.5, metal: 0.2)
     lazy var hazardMaterial = pbr(texture: StationTextures.hazard, roughness: 0.6, metal: 0.1)
     lazy var yellowRail = pbr(color: UIColor(red: 0.95, green: 0.65, blue: 0.2, alpha: 1), roughness: 0.3, metal: 0.6)
     lazy var fabric = pbr(color: UIColor(red: 0.78, green: 0.78, blue: 0.75, alpha: 1), roughness: 0.95, metal: 0)
@@ -479,7 +479,7 @@ final class StationBuilder {
         tile(border, u: 5, v: 5)
         add(SCNBox(width: 1.9, height: 0.016, length: 1.6, chamferRadius: 0.1), material: border, at: p + [0, 0.008, 0])
         add(SCNBox(width: 1.6, height: 0.03, length: 1.3, chamferRadius: 0.12),
-            material: pbr(texture: StationTextures.hatch, roughness: 0.6, metal: 0.2), at: p + [0, 0.015, 0])
+            material: pbr(texture: StationTextures.hatch, normal: StationTextures.hatchNormal, roughness: 0.6, metal: 0.2), at: p + [0, 0.015, 0])
         // Geländer (wie im Referenzbild)
         for z: Float in [-0.5, 0.5] {
             let post = SCNCylinder(radius: 0.035, height: 1.1)
@@ -683,12 +683,21 @@ final class StationBuilder {
         }
     }
 
-    func pbr(texture: UIImage? = nil, color: UIColor = .white, roughness: CGFloat, metal: CGFloat) -> SCNMaterial {
+    func pbr(texture: UIImage? = nil, normal: UIImage? = nil, color: UIColor = .white, roughness: CGFloat, metal: CGFloat) -> SCNMaterial {
         let material = SCNMaterial()
         material.lightingModel = .physicallyBased
         material.diffuse.contents = texture ?? color
         material.diffuse.wrapS = .repeat
         material.diffuse.wrapT = .repeat
+        // Mipmaps: verhindert Flimmern der detailreichen Texturen in der Ferne
+        material.diffuse.mipFilter = .linear
+        if let normal {
+            material.normal.contents = normal
+            material.normal.intensity = 0.7
+            material.normal.wrapS = .repeat
+            material.normal.wrapT = .repeat
+            material.normal.mipFilter = .linear
+        }
         material.roughness.contents = roughness
         material.metalness.contents = metal
         return material

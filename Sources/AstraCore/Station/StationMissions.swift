@@ -13,6 +13,12 @@ public enum MissionKind: String, CaseIterable, Codable, Sendable {
     case mining
     /// Schrott in der Werkstatt umsetzen (Kauf oder Verkauf, in Teilen).
     case recycle
+    /// Escape-Runs fliegen.
+    case escapeRuns
+    /// In EINEM Run eine Mindestdistanz (Meter) erreichen.
+    case escapeDistance
+    /// In Escape-Runs Credits sammeln (summiert).
+    case escapeCredits
 
     /// Modul, das gebaut sein muss, damit die Mission angeboten wird.
     var requiredModule: StationModuleID? {
@@ -32,6 +38,9 @@ public enum MissionKind: String, CaseIterable, Codable, Sendable {
         case .repairs: "wrench.and.screwdriver.fill"
         case .mining: "circle.hexagongrid"
         case .recycle: "arrow.3.trianglepath"
+        case .escapeRuns: "airplane.departure"
+        case .escapeDistance: "ruler"
+        case .escapeCredits: "circle.hexagongrid.fill"
         }
     }
 }
@@ -56,6 +65,9 @@ public struct StationMission: Codable, Sendable, Equatable, Identifiable {
         case .repairs: "\(target) Hüllenschäden reparieren"
         case .mining: "\(target) Asteroiden abbauen"
         case .recycle: "\(target) Schrott in der Werkstatt umsetzen"
+        case .escapeRuns: "\(target) Escape-Runs fliegen"
+        case .escapeDistance: "In einem Run \(target.formatted()) m schaffen"
+        case .escapeCredits: "\(target) Credits in Runs sammeln"
         }
     }
 }
@@ -83,6 +95,9 @@ enum MissionGenerator {
             case .repairs: target = Int.random(in: 3...5, using: &rng); credits = 70; scrap = 2
             case .mining: target = Int.random(in: 2...4, using: &rng); credits = 70; scrap = 2
             case .recycle: target = Int.random(in: 5...10, using: &rng); credits = 50; scrap = 1
+            case .escapeRuns: target = Int.random(in: 3...5, using: &rng); credits = 60
+            case .escapeDistance: target = Int.random(in: 4...8, using: &rng) * 500; credits = 80; scrap = 1
+            case .escapeCredits: target = Int.random(in: 10...20, using: &rng) * 10; credits = 70
             }
             return StationMission(id: index, kind: kind, target: target, progress: 0,
                                   reward: Price(credits: credits, scrap: scrap), isClaimed: false)

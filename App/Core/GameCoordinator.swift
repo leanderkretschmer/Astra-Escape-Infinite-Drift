@@ -70,7 +70,8 @@ final class GameCoordinator {
 
     /// Bucht die Ausbeute und liefert, ob es ein neuer Highscore ist.
     func finishRun(_ stats: RunStats) -> Bool {
-        upgrades.record(run: stats)
+        station.record(.escapeRun(distance: Int(stats.distance), credits: stats.credits))
+        return upgrades.record(run: stats)
     }
 
     /// Startet einen Spacewalk, sofern heute noch ein Ausflug frei ist.

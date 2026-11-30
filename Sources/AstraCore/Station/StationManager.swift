@@ -17,6 +17,8 @@ public enum StationEvent: Sendable, Equatable {
     case repairs(Int)
     case mined(Int)
     case recycled(Int)
+    /// Ein Escape-Run ist beendet (Distanz in Metern, gesammelte Credits).
+    case escapeRun(distance: Int, credits: Int)
 }
 
 /// Verwaltet die ausbaubare Station: Modul-Stufen, Bauaufträge, passive Produktion,
@@ -414,13 +416,25 @@ public final class StationManager {
             case (.repairs, .repairs(let n)): amount = n
             case (.mining, .mined(let n)): amount = n
             case (.recycle, .recycled(let n)): amount = n
+            case (.escapeRuns, .escapeRun): amount = 1
+            case (.escapeCredits, .escapeRun(_, let credits)): amount = credits
+            case (.escapeDistance, .escapeRun(let distance, _)):
+                // Bestwert eines einzelnen Runs, nicht summiert
+                missions[i].progress = min(missions[i].target, max(missions[i].progress, distance))
+                amount = 0
             default: amount = 0
             }
             if amount > 0 { missions[i].progress = min(missions[i].target, missions[i].progress + amount) }
         }
+        persist()
     }
 
     // MARK: - Debug
+
+    /// Nur für Tests/Entwicklung: Missionen direkt setzen.
+    func debugReplaceMissions(_ newMissions: [StationMission]) {
+        missions = newMissions
+    }
 
     /// Nur für Entwicklung/Screenshots: alle Module sofort auf `level` setzen.
     public func debugSetAllModules(level: Int) {
