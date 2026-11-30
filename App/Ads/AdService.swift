@@ -55,8 +55,15 @@ final class AdsManager {
     static let interstitialMinSeconds: TimeInterval = 150
 
     init() {
+        #if canImport(GoogleMobileAds) && !DEBUG
+        let admob = AdMobAdService()
+        service = admob
+        Task { await admob.start() }
+        #else
+        // Ohne SDK bzw. im Debug-Build: simulierte Werbung (kein Risiko für das AdMob-Konto)
         service = MockAdService(manager: self)
         service.preload()
+        #endif
     }
 
     var isRewardedReady: Bool { service.isRewardedReady }
