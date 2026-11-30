@@ -1,0 +1,61 @@
+import Testing
+@testable import AstraCore
+
+@MainActor
+@Suite("UpgradeManager")
+struct UpgradeTests {
+    private func manager(credits: Int, scrap: Int = 0) -> (UpgradeManager, InMemoryProgressStore) {
+        var save = SaveGame()
+        save.wallet = Wallet(credits: credits, scrap: scrap)
+        let store = InMemoryProgressStore(initial: save)
+        return (UpgradeManager(store: store), store)
+    }
+
+    @Test func purchaseDeductsAndPersists() {
+        let (manager, store) = manager(credits: 1_000)
+        let price = manager.nextPrice(for: .thrusterOutput)!
+        #expect(manager.purchase(.thrusterOutput) == .purchased(newLevel: 1))
+        #expect(manager.wallet.credits == 1_000 - price.credits)
+        #expect(store.saved?.levels["thrusterOutput"] == 1)
+        #expect(manager.loadout.forwardSpeedMultiplier > 1)
+    }
+
+    @Test func insufficientFundsReportsMissingAmount() {
+        let (manager, _) = manager(credits: 50)
+        let price = manager.nextPrice(for: .thrusterOutput)!
+        #expect(manager.purchase(.thrusterOutput) == .insufficientFunds(missing: Price(credits: price.credits - 50)))
+        #expect(manager.level(of: .thrusterOutput) == 0)
+    }
+
+    @Test func cannotExceedMaxLevel() {
+        let (manager, _) = manager(credits: 100_000, scrap: 1_000)
+        #expect(manager.purchase(.shieldEmitter) == .purchased(newLevel: 1))
+        #expect(manager.purchase(.shieldEmitter) == .maxLevelReached)
+        #expect(manager.nextPrice(for: .shieldEmitter) == nil)
+        #expect(manager.loadout.startsWithShield)
+    }
+
+    @Test func pricesGrowPerLevel() {
+        let definition = UpgradeCatalog.definition(.maneuverJets)
+        #expect(definition.price(forLevel: 2).credits > definition.price(forLevel: 1).credits)
+        #expect(definition.price(forLevel: 1).credits % 10 == 0)
+    }
+
+    @Test func recordingRunAddsCurrencyAndHighscore() {
+        let (manager, store) = manager(credits: 0)
+        var run = RunStats()
+        run.score = 1_234
+        run.credits = 42
+        run.scrap = 3
+        #expect(manager.record(run: run))
+        #expect(!manager.record(run: run))
+        #expect(manager.wallet == Wallet(credits: 84, scrap: 6))
+        #expect(store.saved?.highscore == 1_234)
+    }
+
+    @Test func everyUpgradeIsInCatalog() {
+        for id in UpgradeID.allCases {
+            #expect(UpgradeCatalog.definition(id).id == id)
+        }
+    }
+}

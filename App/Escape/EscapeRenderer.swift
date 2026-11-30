@@ -1,0 +1,297 @@
+import SceneKit
+import UIKit
+import simd
+import AstraCore
+
+/// Spiegelt den Zustand der `EscapeSimulation` in den SceneKit-Szenengraphen.
+/// Kennt keine Spielregeln – nur Darstellung, Node-Pooling und Effekte.
+@MainActor
+final class EscapeRenderer {
+    let scene = SCNScene()
+    let cameraNode = SCNNode()
+
+    private let library = MeshLibrary()
+    private let worldRoot = SCNNode()
+    private let player = AstronautFactory.make()
+    private let planet = SpaceBackdrop.targetPlanet()
+    private let dustNode = SCNNode()
+    private let dust = SpaceBackdrop.speedDust()
+    private let airlock = SCNNode()
+
+    private var obstacleNodes: [Int: SCNNode] = [:]
+    private var collectibleNodes: [Int: SCNNode] = [:]
+    private var obstaclePool: [String: [SCNNode]] = [:]
+    private var collectiblePool: [String: [SCNNode]] = [:]
+    private var cameraShake: Float = 0
+    private var fov: CGFloat = 74
+
+    /// Ab hier werden neue Objekte eingeblendet (verdeckt das Auftauchen am Spawn-Horizont).
+    private let fadeStartZ: Float = -168
+    private let fadeEndZ: Float = -125
+
+    init() {
+        scene.background.contents = SpaceBackdrop.starfield
+        scene.rootNode.addChildNode(worldRoot)
+
+        let camera = SCNCamera()
+        camera.projectionDirection = .horizontal
+        camera.fieldOfView = fov
+        camera.zNear = 0.1
+        camera.zFar = 700
+        camera.wantsHDR = true
+        camera.wantsExposureAdaptation = false
+        camera.bloomIntensity = 0.9
+        camera.bloomThreshold = 0.75
+        camera.bloomBlurRadius = 10
+        camera.vignettingIntensity = 0.4
+        camera.vignettingPower = 0.6
+        cameraNode.camera = camera
+        cameraNode.position = SCNVector3(0, 1, 6.5)
+        scene.rootNode.addChildNode(cameraNode)
+
+        addLights()
+
+        scene.rootNode.addChildNode(player.root)
+
+        planet.position = SCNVector3(30, 60, -520)
+        planet.scale = SCNVector3(40, 40, 40)
+        scene.rootNode.addChildNode(planet)
+
+        dustNode.position = SCNVector3(0, 0, -110)
+        dustNode.addParticleSystem(dust)
+        scene.rootNode.addChildNode(dustNode)
+
+        buildAirlock()
+    }
+
+    private func addLights() {
+        let sun = SCNNode()
+        sun.light = SCNLight()
+        sun.light?.type = .directional
+        sun.light?.intensity = 1_400
+        sun.light?.color = UIColor(red: 1, green: 0.95, blue: 0.88, alpha: 1)
+        sun.eulerAngles = SCNVector3(-0.7, 0.6, 0)
+        scene.rootNode.addChildNode(sun)
+
+        let fill = SCNNode()
+        fill.light = SCNLight()
+        fill.light?.type = .directional
+        fill.light?.intensity = 350
+        fill.light?.color = UIColor(red: 0.35, green: 0.5, blue: 1, alpha: 1)
+        fill.eulerAngles = SCNVector3(0.5, -2.4, 0)
+        scene.rootNode.addChildNode(fill)
+
+        let ambient = SCNNode()
+        ambient.light = SCNLight()
+        ambient.light?.type = .ambient
+        ambient.light?.intensity = 180
+        ambient.light?.color = UIColor(red: 0.3, green: 0.35, blue: 0.5, alpha: 1)
+        scene.rootNode.addChildNode(ambient)
+    }
+
+    /// Luftschleusen-Tunnel, durch den sich der Spieler zu Beginn abstößt.
+    private func buildAirlock() {
+        let frame = MeshLibrary.hullMaterial(UIColor(white: 0.5, alpha: 1))
+        for i in 0..<6 {
+            let ring = SCNTube(innerRadius: 3.2, outerRadius: 3.6, height: 0.6)
+            ring.radialSegmentCount = 8
+            ring.materials = [frame]
+            let node = SCNNode(geometry: ring)
+            node.eulerAngles.x = .pi / 2
+            node.position.z = 4 - Float(i) * 3.5
+            airlock.addChildNode(node)
+
+            let light = SCNBox(width: 0.5, height: 0.12, length: 0.12, chamferRadius: 0)
+            light.materials = [MeshLibrary.emissive(i == 5
+                ? UIColor(red: 0.3, green: 1, blue: 0.5, alpha: 1)
+                : UIColor(red: 1, green: 0.55, blue: 0.1, alpha: 1))]
+            let lightNode = SCNNode(geometry: light)
+            lightNode.position = SCNVector3(0, 3.3, node.position.z)
+            airlock.addChildNode(lightNode)
+        }
+        worldRoot.addChildNode(airlock)
+    }
+
+    // MARK: - Pro-Frame-Synchronisation
+
+    func sync(_ simulation: EscapeSimulation, deltaTime dt: Float) {
+        let state = simulation.movement.state
+
+        // Spieler
+        player.root.simdPosition = state.position3D
+        player.body.simdEulerAngles = SIMD3(-0.25 + state.pitch, 0, state.bank)
+        player.shield.isHidden = !simulation.powerUps.isActive(.shield) && simulation.invulnerability <= 0
+        let boosting = simulation.powerUps.isActive(.boost)
+        for flame in player.thrusters {
+            flame.birthRate = boosting ? 320 : 140
+            flame.particleVelocity = boosting ? 7 : 3
+        }
+
+        // Kamera: folgt verzögert, damit der Spieler sich im Bild bewegt
+        let follow = SIMD3<Float>(state.position.x * 0.6, state.position.y * 0.55 + 1.1, 6.5)
+        var cameraPos = simd_mix(cameraNode.simdPosition, follow, SIMD3(repeating: min(1, dt * 6)))
+        cameraShake = max(0, cameraShake - dt * 2.5)
+        if cameraShake > 0 {
+            cameraPos += SIMD3(Float.random(in: -1...1), Float.random(in: -1...1), 0) * cameraShake * 0.25
+        }
+        cameraNode.simdPosition = cameraPos
+        cameraNode.simdLook(at: SIMD3(state.position.x * 0.85, state.position.y * 0.8, -25))
+        let targetFov: CGFloat = boosting ? 90 : 74 + CGFloat(min(state.forwardSpeed / 80, 1)) * 6
+        fov += (targetFov - fov) * CGFloat(min(1, dt * 3))
+        cameraNode.camera?.fieldOfView = fov
+
+        // Hintergrund-Elemente
+        dust.particleVelocity = CGFloat(state.forwardSpeed * 1.6)
+        dustNode.simdPosition = SIMD3(cameraPos.x, cameraPos.y, -110)
+        let planetScale = 40 + Float(min(state.distance / 400, 160))
+        planet.simdScale = SIMD3(repeating: planetScale)
+        planet.simdPosition = SIMD3(30 + cameraPos.x * 0.9, 60 + cameraPos.y * 0.9, -520)
+
+        // Luftschleuse fliegt mit der Welt nach hinten weg
+        if airlock.parent != nil {
+            airlock.position.z = Float(state.distance)
+            if state.distance > 40 { airlock.removeFromParentNode() }
+        }
+
+        syncObstacles(simulation.spawner.obstacles)
+        syncCollectibles(simulation.spawner.collectibles)
+    }
+
+    private func fadeOpacity(z: Float) -> CGFloat {
+        CGFloat(simd_clamp((z - fadeStartZ) / (fadeEndZ - fadeStartZ), 0, 1))
+    }
+
+    private func syncObstacles(_ obstacles: [Obstacle]) {
+        var alive = Set<Int>()
+        alive.reserveCapacity(obstacles.count)
+        for obstacle in obstacles where !obstacle.isDestroyed {
+            alive.insert(obstacle.id)
+            let node: SCNNode
+            if let existing = obstacleNodes[obstacle.id] {
+                node = existing
+            } else {
+                node = acquireObstacle(obstacle)
+                obstacleNodes[obstacle.id] = node
+            }
+            node.simdPosition = obstacle.position
+            node.simdEulerAngles = obstacle.rotation
+            let opacity = fadeOpacity(z: obstacle.position.z)
+            if node.opacity != opacity { node.opacity = opacity }
+        }
+        for (id, node) in obstacleNodes where !alive.contains(id) {
+            obstacleNodes[id] = nil
+            release(node, into: &obstaclePool)
+        }
+    }
+
+    private func syncCollectibles(_ collectibles: [Collectible]) {
+        var alive = Set<Int>()
+        for item in collectibles where !item.isCollected {
+            alive.insert(item.id)
+            let node: SCNNode
+            if let existing = collectibleNodes[item.id] {
+                node = existing
+            } else {
+                node = acquireCollectible(item.kind)
+                collectibleNodes[item.id] = node
+            }
+            node.simdPosition = item.position
+            let opacity = fadeOpacity(z: item.position.z)
+            if node.opacity != opacity { node.opacity = opacity }
+        }
+        for (id, node) in collectibleNodes where !alive.contains(id) {
+            collectibleNodes[id] = nil
+            release(node, into: &collectiblePool)
+        }
+    }
+
+    // MARK: - Pooling
+
+    private func acquireObstacle(_ obstacle: Obstacle) -> SCNNode {
+        let key = "\(obstacle.kind.rawValue)#\(obstacle.variant)"
+        let node = obstaclePool[key]?.popLast() ?? library.makeNode(for: obstacle.kind, variant: obstacle.variant)
+        node.name = key
+        node.simdScale = SIMD3(repeating: obstacle.scale)
+        node.isHidden = false
+        if node.parent == nil { worldRoot.addChildNode(node) }
+        return node
+    }
+
+    private func acquireCollectible(_ kind: CollectibleKind) -> SCNNode {
+        let key: String
+        switch kind {
+        case .credit: key = "credit"
+        case .scrap: key = "scrap"
+        case .powerUp(let p): key = "power-\(p.rawValue)"
+        }
+        let node = collectiblePool[key]?.popLast() ?? library.makeNode(for: kind)
+        node.name = key
+        node.isHidden = false
+        if node.parent == nil { worldRoot.addChildNode(node) }
+        return node
+    }
+
+    private func release(_ node: SCNNode, into pool: inout [String: [SCNNode]]) {
+        node.isHidden = true
+        pool[node.name ?? "", default: []].append(node)
+    }
+
+    // MARK: - Effekte
+
+    func play(_ events: [SimulationEvent], playerPosition: SIMD3<Float>) {
+        for event in events {
+            switch event {
+            case .collected(.credit):
+                Haptics.pickup()
+            case .collected(.scrap):
+                burst(at: playerPosition, color: UIColor(Theme.scrap), count: 40, speed: 3)
+                Haptics.pickup()
+            case .collected(.powerUp):
+                break
+            case .powerUpActivated(let kind):
+                burst(at: playerPosition, color: UIColor(Theme.color(for: kind)), count: 90, speed: 5)
+                Haptics.powerUp()
+            case .shieldAbsorbedHit:
+                burst(at: playerPosition, color: UIColor(Theme.color(for: .shield)), count: 160, speed: 9)
+                cameraShake = 0.8
+                Haptics.impact()
+            case .obstacleSmashed:
+                burst(at: playerPosition + SIMD3(0, 0, -1), color: UIColor(red: 1, green: 0.6, blue: 0.3, alpha: 1), count: 80, speed: 7)
+                cameraShake = max(cameraShake, 0.4)
+                Haptics.impact()
+            case .empBlast:
+                empWave(at: playerPosition)
+                cameraShake = max(cameraShake, 0.5)
+            case .crashed:
+                burst(at: playerPosition, color: UIColor(red: 1, green: 0.45, blue: 0.15, alpha: 1), count: 300, speed: 12)
+                player.body.isHidden = true
+                player.shield.isHidden = true
+                cameraShake = 1.4
+                Haptics.crash()
+            case .powerUpExpired:
+                break
+            }
+        }
+    }
+
+    private func burst(at position: SIMD3<Float>, color: UIColor, count: CGFloat, speed: CGFloat) {
+        let node = SCNNode()
+        node.simdPosition = position
+        node.addParticleSystem(SpaceBackdrop.burst(color: color, count: count, speed: speed))
+        scene.rootNode.addChildNode(node)
+        node.runAction(.sequence([.wait(duration: 1.5), .removeFromParentNode()]))
+    }
+
+    private func empWave(at position: SIMD3<Float>) {
+        let ring = SCNTorus(ringRadius: 1, pipeRadius: 0.05)
+        ring.materials = [MeshLibrary.emissive(UIColor(Theme.color(for: .emp)))]
+        let node = SCNNode(geometry: ring)
+        node.simdPosition = position
+        node.eulerAngles.x = .pi / 2
+        scene.rootNode.addChildNode(node)
+        node.runAction(.sequence([
+            .group([.scale(to: 30, duration: 0.6), .fadeOut(duration: 0.6)]),
+            .removeFromParentNode(),
+        ]))
+    }
+}
