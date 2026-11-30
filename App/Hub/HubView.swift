@@ -176,6 +176,11 @@ private struct HubContent: View {
             }
             interact(with: console)
         }
+        #if DEBUG
+        .onChange(of: hub.cinematicPhase, initial: true) { _, phase in
+            alerts.debugCinematic = phase.isEmpty ? "none" : phase
+        }
+        #endif
         .onChange(of: alerts.walkRequest) { _, request in
             guard let request else { return }
             alerts.walkRequest = nil

@@ -80,10 +80,11 @@ final class EVAAirlockRig {
                       doorHalf(x: EVAAirlock.outerX + 0.06, material: builder.orange, stripe: hazard)]
 
         // Drehendes Warnlicht an der Decke
-        let housing = SCNNode(geometry: SCNCylinder(radius: 0.13, height: 0.16))
+        let housing = SCNNode(geometry: SCNCylinder(radius: 0.08, height: 0.1))
         let red = UIColor(red: 1, green: 0.18, blue: 0.1, alpha: 1)
         housing.geometry?.materials = [builder.emissive(red)]
-        housing.simdPosition = [EVAAirlock.chamberPoint.x, EVAAirlock.height - 0.12, z]
+        // In der Ecke über der Außentür (nicht im Bild der Kameras)
+        housing.simdPosition = [EVAAirlock.outerX + 0.25, EVAAirlock.height - 0.1, EVAAirlock.chamberZ.lowerBound + 0.3]
         root.addChildNode(housing)
         beaconLight.type = .spot
         beaconLight.color = red
@@ -102,7 +103,7 @@ final class EVAAirlockRig {
         // Grundlicht der Kammer
         chamberLight.type = .omni
         chamberLight.color = UIColor(red: 0.85, green: 0.92, blue: 1, alpha: 1)
-        chamberLight.intensity = 260
+        chamberLight.intensity = 140
         chamberLight.attenuationStartDistance = 0.4
         chamberLight.attenuationEndDistance = 3.2
         let fill = SCNNode()
@@ -113,9 +114,9 @@ final class EVAAirlockRig {
         // Statuslampen über beiden Türen
         statusMaterial.lightingModel = .constant
         for x in [EVAAirlock.innerX - 0.12, EVAAirlock.outerX + 0.12] {
-            let lampBar = SCNNode(geometry: SCNBox(width: 0.05, height: 0.06, length: CGFloat(half * 2 - 0.2), chamferRadius: 0.01))
+            let lampBar = SCNNode(geometry: SCNBox(width: 0.03, height: 0.035, length: CGFloat(half), chamferRadius: 0.01))
             lampBar.geometry?.materials = [statusMaterial]
-            lampBar.simdPosition = [x, h + 0.12, z]
+            lampBar.simdPosition = [x, h + 0.1, z]
             root.addChildNode(lampBar)
         }
 
@@ -195,9 +196,9 @@ final class EVAAirlockRig {
 
     /// Warnlicht 0…1; dreht sich mit der Zeit.
     func setAlarm(_ level: Float, time: Float) {
-        beaconLight.intensity = CGFloat(level * 1400)
+        beaconLight.intensity = CGFloat(level * 650)
         beacon.simdEulerAngles = [0, time * 7, 0]
-        chamberLight.intensity = CGFloat(260 - 170 * level)
+        chamberLight.intensity = CGFloat(140 - 100 * level)
         let red = UIColor(red: 1, green: 0.2, blue: 0.12, alpha: 1)
         let green = UIColor(red: 0.3, green: 1, blue: 0.45, alpha: 1)
         let color = level > 0.01 ? (sin(time * 10) > 0 ? red : red.withAlphaComponent(0.35)) : green
@@ -247,24 +248,25 @@ extension StationBuilder {
         tile(floorMat, u: 1.2, v: 1.2)
         add(SCNBox(width: CGFloat(width + 0.1), height: 0.1, length: CGFloat(length), chamferRadius: 0), material: floorMat,
             at: [midX, -0.05, midZ])
-        let ceilingMat = wallMaterial.copy() as! SCNMaterial
+        // Dunkles Industriemetall: die Kammer wirkt eng und das Warnlicht kommt zur Geltung
+        let ceilingMat = darkMetal.copy() as! SCNMaterial
         tile(ceilingMat, u: 1.2, v: 1.2)
         add(SCNBox(width: CGFloat(width + 0.1), height: 0.1, length: CGFloat(length), chamferRadius: 0), material: ceilingMat,
             at: [midX, h + 0.05, midZ])
         for wallZ in [zr.lowerBound - 0.05, zr.upperBound + 0.05] {
-            let mat = wallMaterial.copy() as! SCNMaterial
+            let mat = darkMetal.copy() as! SCNMaterial
             tile(mat, u: 1.2, v: 1.4)
             add(SCNBox(width: CGFloat(width + 0.1), height: CGFloat(h), length: 0.1, chamferRadius: 0), material: mat,
                 at: [midX, h / 2, wallZ])
         }
         // Außenwand mit Türöffnung
         for piece in [zr.lowerBound...(z - half), (z + half)...zr.upperBound] {
-            let mat = wallMaterial.copy() as! SCNMaterial
+            let mat = darkMetal.copy() as! SCNMaterial
             tile(mat, u: 0.5, v: 1.4)
             add(SCNBox(width: 0.1, height: CGFloat(h), length: CGFloat(piece.upperBound - piece.lowerBound), chamferRadius: 0),
                 material: mat, at: [x1 - 0.05, h / 2, (piece.lowerBound + piece.upperBound) / 2])
         }
-        add(SCNBox(width: 0.1, height: CGFloat(h - doorH), length: CGFloat(half * 2), chamferRadius: 0), material: wallMaterial,
+        add(SCNBox(width: 0.1, height: CGFloat(h - doorH), length: CGFloat(half * 2), chamferRadius: 0), material: darkMetal,
             at: [x1 - 0.05, (h + doorH) / 2, z])
         // Orangefarbener Rahmen um die Außentür
         for dz: Float in [-1, 1] {

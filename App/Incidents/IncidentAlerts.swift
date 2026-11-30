@@ -14,6 +14,10 @@ final class IncidentAlerts {
     private(set) var lastNew: StationIncident?
     /// Antippen des Banners: Hub soll zu diesem Notfall laufen.
     var walkRequest: Int?
+    #if DEBUG
+    /// Aktuelle Hub-Sequenz für UI-Tests (bleibt über Screen-Wechsel hinweg abfragbar).
+    var debugCinematic = "none"
+    #endif
 
     @ObservationIgnored private var known: Set<Int>?
     @ObservationIgnored private var hideTask: Task<Void, Never>?
@@ -68,6 +72,15 @@ struct IncidentBannerOverlay: View {
 
     var body: some View {
         VStack {
+            #if DEBUG
+            // Immer vorhandener Messpunkt (UI-Tests): Sequenz-Phase im Hub
+            Color.clear
+                .frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityIdentifier("app.debug.cinematic")
+                .accessibilityValue(alerts.debugCinematic)
+                .allowsHitTesting(false)
+            #endif
             if let incident = alerts.banner {
                 banner(incident)
                     .transition(.move(edge: .top).combined(with: .opacity))

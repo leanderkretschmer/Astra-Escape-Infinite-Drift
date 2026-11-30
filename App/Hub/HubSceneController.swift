@@ -733,7 +733,7 @@ extension HubSceneController {
             setFade(1)
         case .entry:
             AirlockSequence.markSeen()
-            position = EVAAirlock.corridorPoint
+            position = Self.entryEndPoint
             heading = EVAAirlock.headingIn
             avatar.root.simdPosition = position
             avatar.root.simdEulerAngles = SIMD3(0, heading, 0)
@@ -875,17 +875,20 @@ extension HubSceneController {
         if t >= 1.0 { look = EVAAirlock.chamberPoint + head }
         if t >= 3.3 {
             setPhase("zurueck")
-            let k = smooth(3.3, 4.5, t)
-            position = simd_mix(EVAAirlock.chamberPoint, EVAAirlock.corridorPoint, SIMD3(repeating: k))
+            let k = smooth(3.3, 5.0, t)
+            position = simd_mix(EVAAirlock.chamberPoint, Self.entryEndPoint, SIMD3(repeating: k))
             heading = EVAAirlock.headingIn
             look = position + head
             let follow = followPose()
-            let blend = smooth(3.6, 4.6, t)
+            let blend = smooth(3.9, 5.2, t)
             camera = simd_mix(camera, follow.position, SIMD3(repeating: blend))
             look = simd_mix(look, follow.look, SIMD3(repeating: blend))
         }
         placeCinematicCamera(camera, look: look)
     }
+
+    /// Endpunkt der Rückkehr: ein Stück im Korridor, damit die Kamera nicht in der Kammer hängt.
+    static let entryEndPoint = SIMD3<Float>(0.2, 0, EVAAirlock.doorZ)
 
     /// Kameraposition „fest hinter der Figur“ für die aktuelle Position (ohne Glättung).
     private func followPose() -> (position: SIMD3<Float>, look: SIMD3<Float>) {

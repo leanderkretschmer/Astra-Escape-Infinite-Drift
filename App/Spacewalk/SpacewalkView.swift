@@ -228,6 +228,8 @@ private struct SpacewalkContent: View {
             Text(text)
                 .font(.hud(13))
                 .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+                .fixedSize()
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)

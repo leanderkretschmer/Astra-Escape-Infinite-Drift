@@ -53,7 +53,7 @@ struct AirlockCinematic {
     var duration: Float {
         switch kind {
         case .exit: walk + 4.3
-        case .entry: 4.6
+        case .entry: 5.2
         case .travel: 0.55
         }
     }

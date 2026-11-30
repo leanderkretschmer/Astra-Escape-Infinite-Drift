@@ -272,10 +272,11 @@ final class SpacewalkSceneController {
         door.light = SCNLight()
         door.light?.type = .omni
         door.light?.color = UIColor(red: 1, green: 0.3, blue: 0.2, alpha: 1)
-        door.light?.intensity = 500
-        door.light?.attenuationStartDistance = 0.5
-        door.light?.attenuationEndDistance = 4
-        door.simdPosition = [EVAAirlock.outerX - 0.3, 1.6, EVAAirlock.doorZ]
+        door.light?.intensity = 160
+        door.light?.attenuationStartDistance = 0.3
+        door.light?.attenuationEndDistance = 2.2
+        // In der Kammer: leuchtet nur durch die offene Tür nach außen
+        door.simdPosition = [EVAAirlock.outerX + 0.6, 1.4, EVAAirlock.doorZ]
         scene.rootNode.addChildNode(door)
     }
 
@@ -289,19 +290,19 @@ final class SpacewalkSceneController {
     private func buildDoorVent() {
         let vent = SCNParticleSystem()
         vent.particleImage = EVAAirlockRig.puff
-        vent.birthRate = 160
-        vent.emissionDuration = 1.2
+        vent.birthRate = 70
+        vent.emissionDuration = 0.9
         vent.loops = false
-        vent.particleLifeSpan = 1.2
-        vent.particleSize = 0.3
-        vent.particleSizeVariation = 0.15
-        vent.particleColor = UIColor(white: 1, alpha: 0.45)
+        vent.particleLifeSpan = 0.7
+        vent.particleSize = 0.14
+        vent.particleSizeVariation = 0.06
+        vent.particleColor = UIColor(white: 1, alpha: 0.35)
         vent.emitterShape = SCNBox(width: 0.1, height: 1.8, length: 1.0, chamferRadius: 0)
         vent.birthLocation = .volume
         vent.emittingDirection = SCNVector3(-1, 0.1, 0)
         vent.spreadingAngle = 30
-        vent.particleVelocity = 5
-        vent.particleVelocityVariation = 2
+        vent.particleVelocity = 3.5
+        vent.particleVelocityVariation = 1.5
         vent.isLightingEnabled = false
         doorVent.simdPosition = [EVAAirlock.outerX - 0.2, 1.2, EVAAirlock.doorZ]
         doorVent.addParticleSystem(vent)
@@ -360,10 +361,10 @@ final class SpacewalkSceneController {
 
         let gas = SCNParticleSystem()
         gas.particleImage = EVAAirlockRig.puff
-        gas.birthRate = 40
-        gas.particleLifeSpan = 1.2
-        gas.particleSize = 0.25
-        gas.particleColor = UIColor(white: 0.95, alpha: 0.4)
+        gas.birthRate = 22
+        gas.particleLifeSpan = 0.9
+        gas.particleSize = 0.14
+        gas.particleColor = UIColor(white: 0.95, alpha: 0.3)
         gas.emittingDirection = SCNVector3(0, 1, 0)
         gas.spreadingAngle = 20
         gas.particleVelocity = 2.2
