@@ -13,6 +13,7 @@ final class EscapeRenderer {
     private let library = MeshLibrary()
     private let worldRoot = SCNNode()
     private let player = AstronautFactory.make()
+    private lazy var playerAnimator = AstronautAnimator(rig: player, mode: .flight)
     private let planet = SpaceBackdrop.targetPlanet()
     private let dustNode = SCNNode()
     private let dust = SpaceBackdrop.speedDust()
@@ -134,6 +135,8 @@ final class EscapeRenderer {
             flame.birthRate = boosting ? 320 : 140
             flame.particleVelocity = boosting ? 7 : 3
         }
+        let lateralMax = max(simulation.movement.lateralMaxSpeed, 0.01)
+        playerAnimator.updateFlight(deltaTime: dt, lateral: state.velocity / lateralMax, boost: boosting)
 
         // Kamera: Die Spielerbewegung ist bereits träge geglättet, daher folgt die Kamera direkt
         // (90 % seitlich, 85 % vertikal) ohne eigene Verzögerung. Der Astronaut bleibt so im

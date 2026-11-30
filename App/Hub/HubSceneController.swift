@@ -41,7 +41,9 @@ final class HubSceneController {
     @ObservationIgnored private var loop: FrameLoop?
     @ObservationIgnored private var position = SIMD3<Float>(0, 0, 9.5)
     @ObservationIgnored private var heading: Float = 0
-    @ObservationIgnored private var walkTime: Float = 0
+    @ObservationIgnored private var animator: AstronautAnimator?
+    /// Geglättete Laufgeschwindigkeit (Anlaufen/Abbremsen statt sofortigem Start/Stopp).
+    @ObservationIgnored private var velocity: SIMD3<Float> = .zero
     @ObservationIgnored private var colliders: [FloorRect] = []
     @ObservationIgnored private var alarmLight: SCNLight?
     @ObservationIgnored private var cameraDistance: Float = 3.2
@@ -79,10 +81,11 @@ final class HubSceneController {
         scene.lightingEnvironment.intensity = 0.9
 
         scene.rootNode.addChildNode(avatar.root)
-        avatar.body.position.y = 0.95
+        // Stehhöhe: gestreckte Beine reichen ~1,0 m unter den Körperursprung
+        avatar.body.position.y = 1.0
         avatar.shield.removeFromParentNode()
         for flame in avatar.thrusters { flame.birthRate = 0 }
-        avatar.startIdleAnimation()
+        animator = AstronautAnimator(rig: avatar, mode: .ground)
 
         let camera = SCNCamera()
         camera.fieldOfView = 72
@@ -140,21 +143,27 @@ final class HubSceneController {
         let dt = min(dt, 1.0 / 20.0)
 
         // Bewegung relativ zur Kamerablickrichtung
+        var desired = SIMD3<Float>.zero
         if simd_length(moveInput) > 0.05 {
             let forward = SIMD3<Float>(-sin(yaw), 0, -cos(yaw))
             let right = SIMD3<Float>(cos(yaw), 0, -sin(yaw))
             let direction = right * moveInput.x + forward * moveInput.y
-            position += direction * Self.walkSpeed * dt
+            desired = direction * Self.walkSpeed
             let targetHeading = atan2(-direction.x, -direction.z)
             heading = approachAngle(heading, targetHeading, rate: 12 * dt)
-            walkTime += dt * simd_length(moveInput) * 9
         }
+        // Anlaufen/Abbremsen in ~0,2 s
+        velocity += (desired - velocity) * (dt == 0 ? 1 : 1 - exp(-12 * dt))
+        let previous = position
+        position += velocity * dt
         resolveCollisions()
+
+        // Animation nach der tatsächlich zurückgelegten Strecke (gegen Wände: kein Treten auf der Stelle)
+        let actualSpeed = dt > 0 ? simd_length(SIMD2(position.x - previous.x, position.z - previous.z)) / dt : 0
+        animator?.update(deltaTime: dt, speed: actualSpeed)
 
         avatar.root.simdPosition = position
         avatar.root.simdEulerAngles = SIMD3(0, heading, 0)
-        // Leichtes Wippen (Magnetstiefel bei geringer Schwerkraft)
-        avatar.body.position.y = 0.95 + sin(walkTime) * 0.035
 
         timeSinceManualLook += dt
         autoFollow(dt)
