@@ -1,3 +1,4 @@
+import AstraCore
 import SceneKit
 import UIKit
 import simd
@@ -10,12 +11,15 @@ struct FloorRect {
         minX = x.lowerBound; maxX = x.upperBound
         minZ = z.lowerBound; maxZ = z.upperBound
     }
+
+    var navRect: NavRect { NavRect(x: minX...maxX, z: minZ...maxZ) }
 }
 
 /// Baut das Innere von Station Astra-7: ein kantiger Korridor-Modul (achteckiger Querschnitt)
 /// mit Rippen, Kommandobereich, Holotisch, Frachtzone, Crew-Koje und der orangen Luftschleuse.
 ///
 /// Koordinaten: X = links/rechts (±4 m), Z = Längsachse (−12 = Luftschleuse, +12 = Crew-Bereich).
+/// Seitentüren führen in die Modul-Anbauräume (`ModuleRoom`, bis ±9 m), siehe `StationBuilder+Modules`.
 ///
 /// Statische Geometrie landet in `staticRoot` und wird per `flattenedClone()` zu wenigen
 /// Draw Calls zusammengefasst; animierte Teile und Lichter liegen in `dynamicRoot`.
@@ -27,25 +31,36 @@ final class StationBuilder {
     /// Kategorie für Kamera-Kollisions-Raycasts.
     static let collisionCategory = 1 << 3
 
+    /// Bit für Lichter, die nur in den Modulräumen wirken (plus Bit 0 für den Astronauten).
+    static let roomLightCategory = 1 << 4
+
+    let layout: StationLayout
     let dynamicRoot = SCNNode()
-    private let staticRoot = SCNNode()
-    private(set) var colliders: [FloorRect] = []
+    /// Ziel von `add(...)` – wird für die Modulräume kurzzeitig umgehängt (eigene flattenedClones).
+    var staticRoot = SCNNode()
+    var colliders: [FloorRect] = []
+    /// Begehbare Bereiche für den Spieler-Mittelpunkt (Korridor + offene Türen + ausgebaute Räume).
+    private(set) var walkable: [NavRect] = []
     let alarmLight = SCNLight()
+
+    init(layout: StationLayout = .empty) {
+        self.layout = layout
+    }
 
     // MARK: Materialien
 
-    private lazy var wallMaterial = pbr(texture: StationTextures.wall, roughness: 0.5, metal: 0.15)
-    private lazy var floorMaterial = pbr(texture: StationTextures.floor, roughness: 0.55, metal: 0.55)
-    private lazy var darkMetal = pbr(texture: StationTextures.darkMetal, roughness: 0.45, metal: 0.8)
-    private lazy var ribMaterial = pbr(color: UIColor(red: 0.86, green: 0.87, blue: 0.86, alpha: 1), roughness: 0.4, metal: 0.2)
-    private lazy var trimDark = pbr(color: UIColor(red: 0.16, green: 0.19, blue: 0.21, alpha: 1), roughness: 0.4, metal: 0.7)
-    private lazy var orange = pbr(color: UIColor(red: 0.85, green: 0.38, blue: 0.1, alpha: 1), roughness: 0.35, metal: 0.4)
-    private lazy var crateMaterial = pbr(texture: StationTextures.crate, roughness: 0.5, metal: 0.2)
-    private lazy var hazardMaterial = pbr(texture: StationTextures.hazard, roughness: 0.6, metal: 0.1)
-    private lazy var yellowRail = pbr(color: UIColor(red: 0.95, green: 0.65, blue: 0.2, alpha: 1), roughness: 0.3, metal: 0.6)
-    private lazy var fabric = pbr(color: UIColor(red: 0.78, green: 0.78, blue: 0.75, alpha: 1), roughness: 0.95, metal: 0)
-    private lazy var cyanLight = emissive(UIColor(red: 0.45, green: 0.9, blue: 1, alpha: 1))
-    private lazy var warmLight = emissive(UIColor(red: 1, green: 0.95, blue: 0.85, alpha: 1))
+    lazy var wallMaterial = pbr(texture: StationTextures.wall, roughness: 0.5, metal: 0.15)
+    lazy var floorMaterial = pbr(texture: StationTextures.floor, roughness: 0.55, metal: 0.55)
+    lazy var darkMetal = pbr(texture: StationTextures.darkMetal, roughness: 0.45, metal: 0.8)
+    lazy var ribMaterial = pbr(color: UIColor(red: 0.86, green: 0.87, blue: 0.86, alpha: 1), roughness: 0.4, metal: 0.2)
+    lazy var trimDark = pbr(color: UIColor(red: 0.16, green: 0.19, blue: 0.21, alpha: 1), roughness: 0.4, metal: 0.7)
+    lazy var orange = pbr(color: UIColor(red: 0.85, green: 0.38, blue: 0.1, alpha: 1), roughness: 0.35, metal: 0.4)
+    lazy var crateMaterial = pbr(texture: StationTextures.crate, roughness: 0.5, metal: 0.2)
+    lazy var hazardMaterial = pbr(texture: StationTextures.hazard, roughness: 0.6, metal: 0.1)
+    lazy var yellowRail = pbr(color: UIColor(red: 0.95, green: 0.65, blue: 0.2, alpha: 1), roughness: 0.3, metal: 0.6)
+    lazy var fabric = pbr(color: UIColor(red: 0.78, green: 0.78, blue: 0.75, alpha: 1), roughness: 0.95, metal: 0)
+    lazy var cyanLight = emissive(UIColor(red: 0.45, green: 0.9, blue: 1, alpha: 1))
+    lazy var warmLight = emissive(UIColor(red: 1, green: 0.95, blue: 0.85, alpha: 1))
 
     func build() -> SCNNode {
         let root = SCNNode()
@@ -62,6 +77,25 @@ final class StationBuilder {
         let flat = staticRoot.flattenedClone()
         flat.enumerateHierarchy { node, _ in node.categoryBitMask = Self.collisionCategory }
         root.addChildNode(flat)
+
+        // Modulräume: je ein eigener flacher Knoten, damit die Raumlichter nur dort wirken
+        let r = HubSceneController.playerRadius
+        walkable = [NavRect(x: -(Self.halfWidth - 0.45 - r)...(Self.halfWidth - 0.45 - r),
+                            z: -(Self.halfLength - r - 0.1)...(Self.halfLength - r - 0.1))]
+        for room in ModuleRoom.all {
+            let roomStatic = SCNNode()
+            staticRoot = roomStatic
+            buildModuleDoor(room, state: layout.state(room.id))
+            if case .built(let level) = layout.state(room.id) {
+                buildModuleRoom(room, level: level)
+                walkable += room.walkable(radius: r)
+            }
+            let roomFlat = roomStatic.flattenedClone()
+            roomFlat.enumerateHierarchy { node, _ in
+                node.categoryBitMask = Self.collisionCategory | Self.roomLightCategory
+            }
+            root.addChildNode(roomFlat)
+        }
         root.addChildNode(dynamicRoot)
         return root
     }
@@ -87,15 +121,30 @@ final class StationBuilder {
         }
 
         for side: Float in [-1, 1] {
+            // Untere Fase und senkrechte Wand haben Öffnungen für die Modultüren
+            let gaps = ModuleRoom.doorGaps(side: side)
+            let pieces = Self.split(-Self.halfLength...Self.halfLength, removing: gaps)
             for i in 0..<(profile.count - 1) {
                 let a = profile[i] * SIMD2(side, 1), b = profile[i + 1] * SIMD2(side, 1)
+                for piece in i < 2 ? pieces : [-Self.halfLength...Self.halfLength] {
+                    let pieceLength = piece.upperBound - piece.lowerBound
+                    let material = wallMaterial.copy() as! SCNMaterial
+                    tile(material, u: Float(simd_distance(a, b)) / 2, v: pieceLength / 2)
+                    segment(from: a, to: b, z: piece, thickness: 0.08, material: material)
+                }
+            }
+            // Sturz über den Türen
+            for gap in gaps {
                 let material = wallMaterial.copy() as! SCNMaterial
-                tile(material, u: Float(simd_distance(a, b)) / 2, v: length / 2)
-                segment(from: a, to: b, z: -Self.halfLength...Self.halfLength, thickness: 0.08, material: material)
+                tile(material, u: 0.5, v: 1)
+                segment(from: [side * 4, ModuleRoom.doorHeight], to: [side * 4, 2.9], z: gap, thickness: 0.08, material: material)
             }
             // Sockelleiste
-            add(SCNBox(width: 0.12, height: 0.18, length: CGFloat(length), chamferRadius: 0.02),
-                material: trimDark, at: [side * 3.68, 0.09, 0])
+            for piece in pieces {
+                let pieceLength = piece.upperBound - piece.lowerBound
+                add(SCNBox(width: 0.12, height: 0.18, length: CGFloat(pieceLength), chamferRadius: 0.02),
+                    material: trimDark, at: [side * 3.68, 0.09, (piece.lowerBound + piece.upperBound) / 2])
+            }
         }
 
         let ceiling = SCNBox(width: 6.3, height: 0.1, length: CGFloat(length), chamferRadius: 0)
@@ -231,13 +280,14 @@ final class StationBuilder {
 
     private func buildCommandArea() {
         // Konsolenpult entlang der linken Wand
-        add(SCNBox(width: 0.85, height: 0.82, length: 4.6, chamferRadius: 0.04), material: ribMaterial,
-            at: [-3.45, 0.41, -5.6])
-        add(SCNBox(width: 0.95, height: 0.06, length: 4.7, chamferRadius: 0.02), material: trimDark,
-            at: [-3.42, 0.85, -5.6])
+        // (endet bei z −6,9, davor liegt die Tür zum Observatorium)
+        add(SCNBox(width: 0.85, height: 0.82, length: 3.6, chamferRadius: 0.04), material: ribMaterial,
+            at: [-3.45, 0.41, -5.1])
+        add(SCNBox(width: 0.95, height: 0.06, length: 3.7, chamferRadius: 0.02), material: trimDark,
+            at: [-3.42, 0.85, -5.1])
         let tints: [UIColor] = [UIColor(red: 0.4, green: 0.85, blue: 1, alpha: 1), UIColor(red: 1, green: 0.6, blue: 0.2, alpha: 1)]
-        for i in 0..<4 {
-            let z = -7.4 + Float(i) * 1.2
+        for i in 0..<3 {
+            let z = -6.3 + Float(i) * 1.2
             // Schräges Pultdisplay
             let deck = add(SCNBox(width: 0.5, height: 0.03, length: 1.0, chamferRadius: 0.01),
                            material: screen(i, tints[i % 2]), at: [-3.3, 0.95, z])
@@ -249,7 +299,7 @@ final class StationBuilder {
                               material: screen(i + 1, tints[(i + 1) % 2]), at: [-3.88, 1.75, z])
             monitor.eulerAngles.z = 0
         }
-        colliders.append(FloorRect(x: -4...(-2.95), z: -8.0...(-3.2)))
+        colliders.append(FloorRect(x: -4...(-2.95), z: -6.95...(-3.2)))
 
         // Pilotensessel
         buildChair(at: [-2.45, 0, -6.2])
@@ -357,7 +407,7 @@ final class StationBuilder {
             ([-3.2, 1.0, -0.7], [0.9, 0.56, 0.8], -0.08),
             ([-3.15, 0.3, 1.1], [1.2, 0.6, 1.3], 0.02),
             ([-2.45, 0.25, 2.3], [0.7, 0.5, 0.6], 0.3),
-            ([-3.3, 0.36, 3.2], [0.9, 0.72, 1.1], 0),
+            ([-3.3, 0.36, 2.45], [0.9, 0.72, 1.1], 0),
         ]
         for (position, size, yaw) in crates {
             let node = add(SCNBox(width: CGFloat(size.x), height: CGFloat(size.y), length: CGFloat(size.z), chamferRadius: 0.04),
@@ -367,7 +417,7 @@ final class StationBuilder {
             add(SCNBox(width: CGFloat(size.x) + 0.02, height: 0.06, length: CGFloat(size.z) + 0.02, chamferRadius: 0.02),
                 material: trimDark, at: position + [0, size.y * 0.15, 0]).eulerAngles.y = yaw
         }
-        colliders.append(FloorRect(x: -4...(-2.6), z: -1.7...3.8))
+        colliders.append(FloorRect(x: -4...(-2.6), z: -1.7...3.05))
         colliders.append(FloorRect(x: -2.85...(-2.05), z: 1.95...2.65))
 
         // Werkzeugwand über den Kisten
@@ -381,7 +431,7 @@ final class StationBuilder {
         }
 
         // Regal rechts (offene Metallstreben, Kisten und Kanister)
-        let shelfZ: ClosedRange<Float> = -0.6...3.4
+        let shelfZ: ClosedRange<Float> = -0.6...2.6
         for z in [shelfZ.lowerBound, (shelfZ.lowerBound + shelfZ.upperBound) / 2, shelfZ.upperBound] {
             for x: Float in [3.0, 3.75] {
                 add(SCNBox(width: 0.06, height: 2.0, length: 0.06, chamferRadius: 0), material: trimDark, at: [x, 1.0, z])
@@ -449,7 +499,7 @@ final class StationBuilder {
 
     private func buildCrewQuarters() {
         // Koje (Nische in der rechten Wand)
-        let bunkZ: Float = 9.3
+        let bunkZ: Float = 10.2
         add(SCNBox(width: 1.0, height: 0.5, length: 2.2, chamferRadius: 0.04), material: ribMaterial, at: [3.45, 0.25, bunkZ])
         add(SCNBox(width: 0.9, height: 0.16, length: 2.05, chamferRadius: 0.06), material: fabric, at: [3.45, 0.58, bunkZ])
         let blanket = add(SCNBox(width: 0.95, height: 0.08, length: 1.3, chamferRadius: 0.04),
@@ -566,7 +616,7 @@ final class StationBuilder {
         omni(UIColor(red: 1, green: 0.55, blue: 0.2, alpha: 1), 500, SCNVector3(0, 2.2, -10.6), range: 5)
         omni(UIColor(red: 0.35, green: 1, blue: 0.5, alpha: 1), 110, SCNVector3(0, 1.3, Self.holotablePosition.z), range: 2.4)
         omni(UIColor(red: 0.4, green: 0.8, blue: 1, alpha: 1), 220, SCNVector3(-2.8, 1.8, -5.6), range: 4)
-        omni(UIColor(red: 1, green: 0.85, blue: 0.65, alpha: 1), 200, SCNVector3(2.8, 1.6, 9.3), range: 3.5)
+        omni(UIColor(red: 1, green: 0.85, blue: 0.65, alpha: 1), 200, SCNVector3(2.8, 1.6, 10.2), range: 3.5)
 
         alarmLight.type = .omni
         alarmLight.color = UIColor(red: 1, green: 0.15, blue: 0.1, alpha: 1)
@@ -587,8 +637,20 @@ final class StationBuilder {
 
     // MARK: - Helfer
 
+    /// Zerlegt `range` in Teilstücke ohne die (sortierten) Lücken.
+    static func split(_ range: ClosedRange<Float>, removing gaps: [ClosedRange<Float>]) -> [ClosedRange<Float>] {
+        var pieces: [ClosedRange<Float>] = []
+        var start = range.lowerBound
+        for gap in gaps where gap.upperBound > start && gap.lowerBound < range.upperBound {
+            if gap.lowerBound > start { pieces.append(start...gap.lowerBound) }
+            start = max(start, gap.upperBound)
+        }
+        if start < range.upperBound { pieces.append(start...range.upperBound) }
+        return pieces
+    }
+
     @discardableResult
-    private func add(_ geometry: SCNGeometry, material: SCNMaterial? = nil, at position: SIMD3<Float>) -> SCNNode {
+    func add(_ geometry: SCNGeometry, material: SCNMaterial? = nil, at position: SIMD3<Float>) -> SCNNode {
         if let material { geometry.materials = [material] }
         let node = SCNNode(geometry: geometry)
         node.simdPosition = position
@@ -597,7 +659,7 @@ final class StationBuilder {
     }
 
     /// Plattenstück entlang Z, dessen Querschnitt von `a` nach `b` (X/Y) verläuft.
-    private func segment(from a: SIMD2<Float>, to b: SIMD2<Float>, z: ClosedRange<Float>, thickness: Float, material: SCNMaterial) {
+    func segment(from a: SIMD2<Float>, to b: SIMD2<Float>, z: ClosedRange<Float>, thickness: Float, material: SCNMaterial) {
         let length = simd_distance(a, b)
         let box = SCNBox(width: CGFloat(length), height: CGFloat(thickness), length: CGFloat(z.upperBound - z.lowerBound), chamferRadius: 0)
         let mid = (a + b) / 2
@@ -605,7 +667,7 @@ final class StationBuilder {
         node.eulerAngles.z = atan2(b.y - a.y, b.x - a.x)
     }
 
-    private func screen(_ variant: Int, _ tint: UIColor) -> SCNMaterial {
+    func screen(_ variant: Int, _ tint: UIColor) -> SCNMaterial {
         let material = SCNMaterial()
         material.lightingModel = .constant
         material.diffuse.contents = StationTextures.screen(variant: variant, tint: tint)
@@ -613,7 +675,7 @@ final class StationBuilder {
         return material
     }
 
-    private func tile(_ material: SCNMaterial, u: Float, v: Float) {
+    func tile(_ material: SCNMaterial, u: Float, v: Float) {
         for property in [material.diffuse, material.roughness, material.normal] {
             property.contentsTransform = SCNMatrix4MakeScale(max(u, 0.5), max(v, 0.5), 1)
             property.wrapS = .repeat
@@ -621,7 +683,7 @@ final class StationBuilder {
         }
     }
 
-    private func pbr(texture: UIImage? = nil, color: UIColor = .white, roughness: CGFloat, metal: CGFloat) -> SCNMaterial {
+    func pbr(texture: UIImage? = nil, color: UIColor = .white, roughness: CGFloat, metal: CGFloat) -> SCNMaterial {
         let material = SCNMaterial()
         material.lightingModel = .physicallyBased
         material.diffuse.contents = texture ?? color
@@ -632,7 +694,7 @@ final class StationBuilder {
         return material
     }
 
-    private func emissive(_ color: UIColor) -> SCNMaterial {
+    func emissive(_ color: UIColor) -> SCNMaterial {
         let material = SCNMaterial()
         material.lightingModel = .constant
         material.diffuse.contents = color

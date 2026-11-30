@@ -30,6 +30,10 @@ struct RootView: View {
                 EscapeView(loadout: coordinator.upgrades.loadout)
                     .id(runID)
                     .transition(.opacity)
+            case .spacewalk(let runID):
+                SpacewalkView()
+                    .id(runID)
+                    .transition(.opacity)
             }
         }
         .animation(.easeInOut(duration: 0.35), value: coordinator.screen)
