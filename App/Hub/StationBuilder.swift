@@ -42,6 +42,8 @@ final class StationBuilder {
     /// Begehbare Bereiche für den Spieler-Mittelpunkt (Korridor + offene Türen + ausgebaute Räume).
     private(set) var walkable: [NavRect] = []
     let alarmLight = SCNLight()
+    /// Bewegliche Teile der EVA-Schleuse (nach `build()` gesetzt).
+    private(set) var airlockRig: EVAAirlockRig?
 
     init(layout: StationLayout = .empty) {
         self.layout = layout
@@ -70,7 +72,7 @@ final class StationBuilder {
         buildCommandArea()
         buildHolotable()
         buildCargoArea()
-        buildMaintenanceHatch()
+        airlockRig = buildEVAAirlock()
         buildCrewQuarters()
         buildLights()
 
@@ -82,6 +84,7 @@ final class StationBuilder {
         let r = HubSceneController.playerRadius
         walkable = [NavRect(x: -(Self.halfWidth - 0.45 - r)...(Self.halfWidth - 0.45 - r),
                             z: -(Self.halfLength - r - 0.1)...(Self.halfLength - r - 0.1))]
+        walkable += EVAAirlock.walkable(radius: r)
         for room in ModuleRoom.all {
             let roomStatic = SCNNode()
             staticRoot = roomStatic
@@ -122,7 +125,7 @@ final class StationBuilder {
 
         for side: Float in [-1, 1] {
             // Untere Fase und senkrechte Wand haben Öffnungen für die Modultüren
-            let gaps = ModuleRoom.doorGaps(side: side)
+            let gaps = Self.wallGaps(side: side)
             let pieces = Self.split(-Self.halfLength...Self.halfLength, removing: gaps)
             for i in 0..<(profile.count - 1) {
                 let a = profile[i] * SIMD2(side, 1), b = profile[i + 1] * SIMD2(side, 1)
@@ -469,32 +472,6 @@ final class StationBuilder {
         }
     }
 
-    // MARK: - Wartungsluke (Spacewalk)
-
-    static let hatchPosition = SIMD3<Float>(0, 0, 5.6)
-
-    private func buildMaintenanceHatch() {
-        let p = Self.hatchPosition
-        let border = hazardMaterial.copy() as! SCNMaterial
-        tile(border, u: 5, v: 5)
-        add(SCNBox(width: 1.9, height: 0.016, length: 1.6, chamferRadius: 0.1), material: border, at: p + [0, 0.008, 0])
-        add(SCNBox(width: 1.6, height: 0.03, length: 1.3, chamferRadius: 0.12),
-            material: pbr(texture: StationTextures.hatch, normal: StationTextures.hatchNormal, roughness: 0.6, metal: 0.2), at: p + [0, 0.015, 0])
-        // Geländer (wie im Referenzbild)
-        for z: Float in [-0.5, 0.5] {
-            let post = SCNCylinder(radius: 0.035, height: 1.1)
-            add(post, material: yellowRail, at: p + [0.95, 0.55, z])
-        }
-        let top = SCNCylinder(radius: 0.035, height: 1.0)
-        add(top, material: yellowRail, at: p + [0.95, 1.1, 0]).eulerAngles.x = .pi / 2
-        let mid = SCNCylinder(radius: 0.025, height: 1.0)
-        add(mid, material: yellowRail, at: p + [0.95, 0.6, 0]).eulerAngles.x = .pi / 2
-        // Bedienpaneel am Geländer
-        add(SCNBox(width: 0.08, height: 0.5, length: 0.3, chamferRadius: 0.02),
-            material: screen(2, UIColor(red: 1, green: 0.6, blue: 0.2, alpha: 1)), at: p + [0.95, 0.85, 0])
-        colliders.append(FloorRect(x: 0.85...1.05, z: (p.z - 0.55)...(p.z + 0.55)))
-    }
-
     // MARK: - Crew-Bereich: Koje rechts, Funk-Rack + Schaden links, Panoramafenster hinten
 
     private func buildCrewQuarters() {
@@ -636,6 +613,12 @@ final class StationBuilder {
     }
 
     // MARK: - Helfer
+
+    /// Türöffnungen in der Korridorwand: Modultüren + EVA-Schleuse (links).
+    static func wallGaps(side: Float) -> [ClosedRange<Float>] {
+        (ModuleRoom.doorGaps(side: side) + (side < 0 ? [EVAAirlock.gap] : []))
+            .sorted { $0.lowerBound < $1.lowerBound }
+    }
 
     /// Zerlegt `range` in Teilstücke ohne die (sortierten) Lücken.
     static func split(_ range: ClosedRange<Float>, removing gaps: [ClosedRange<Float>]) -> [ClosedRange<Float>] {

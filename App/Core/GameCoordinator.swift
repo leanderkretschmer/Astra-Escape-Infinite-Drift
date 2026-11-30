@@ -31,6 +31,8 @@ final class GameCoordinator {
 
     private(set) var screen: Screen = .hub
     var isShopOpen = false
+    /// Der Hub startet mit der Schleusen-Sequenz (Rückkehr vom Spacewalk). Wird vom Hub verbraucht.
+    var hubEntersThroughAirlock = false
     var controlScheme: ControlScheme {
         didSet { UserDefaults.standard.set(controlScheme.rawValue, forKey: "astra.controls") }
     }
@@ -74,16 +76,23 @@ final class GameCoordinator {
         return upgrades.record(run: stats)
     }
 
-    /// Startet einen Spacewalk, sofern heute noch ein Ausflug frei ist.
+    /// Startet einen Spacewalk: freiwillig (verbraucht einen Tagesausflug) oder als
+    /// Notfall-Einsatz zu einem Hüllenbruch (`incident`, immer möglich).
     @discardableResult
-    func startSpacewalk() -> Bool {
-        guard station.beginSpacewalk() != nil else { return false }
+    func startSpacewalk(incident: Int? = nil) -> Bool {
+        let plan = incident.map { station.beginIncidentSpacewalk($0) } ?? station.beginSpacewalk()
+        guard plan != nil else { return false }
         isShopOpen = false
         screen = .spacewalk(runID: UUID())
         return true
     }
 
     func returnToHub() {
+        returnToHub(throughAirlock: false)
+    }
+
+    func returnToHub(throughAirlock: Bool) {
+        hubEntersThroughAirlock = throughAirlock
         screen = .hub
     }
 }

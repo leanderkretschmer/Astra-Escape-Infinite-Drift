@@ -11,6 +11,8 @@ struct HubConsole: Identifiable, Equatable {
         case spacewalk
         /// Modulraum (ausgebaut) oder Modultür (noch nicht gebaut).
         case module(StationModuleID)
+        /// Offener Stationsnotfall (ID).
+        case incident(Int)
     }
 
     let id: Action
@@ -46,6 +48,12 @@ final class HubSceneController {
     private(set) var mapPosition = SIMD2<Float>(0, 9.5)
     private(set) var mapHeading: Float = 0
     private(set) var isAutoWalking = false
+    /// Kamerafahrt (Schleuse, Schnellreise) aktiv: Eingaben gesperrt, Kamera übernommen.
+    private(set) var isCinematic = false
+    /// Name der aktuellen Sequenz-Phase (UI/Tests), leer ohne Sequenz.
+    private(set) var cinematicPhase = ""
+    /// Schwarzblende 0…1.
+    private(set) var fade: Double = 0
     var isFirstPerson = false {
         didSet { avatar.root.isHidden = isFirstPerson }
     }
@@ -91,6 +99,13 @@ final class HubSceneController {
     @ObservationIgnored private var markerNodes: [HubConsole.Action: SCNNode] = [:]
     @ObservationIgnored private var badges: Set<HubConsole.Action> = []
     @ObservationIgnored private var mapTimer: Float = 0
+    @ObservationIgnored private(set) var airlock: EVAAirlockRig?
+    @ObservationIgnored var cinematic: AirlockCinematic?
+    /// Kamerawackeln 0…1 (klingt ab).
+    @ObservationIgnored var shake: Float = 0
+    @ObservationIgnored private let incidentRoot = SCNNode()
+    @ObservationIgnored private var incidentNodes: [Int: SCNNode] = [:]
+    @ObservationIgnored private(set) var incidents: [StationIncident] = []
 
     /// Feste Kameraneigung (leicht von oben).
     static let defaultPitch: Float = -0.24
@@ -120,6 +135,7 @@ final class HubSceneController {
         animator = AstronautAnimator(rig: avatar, mode: .ground)
 
         scene.rootNode.addChildNode(markerRoot)
+        scene.rootNode.addChildNode(incidentRoot)
         buildTargetMarker()
 
         let camera = SCNCamera()
@@ -191,21 +207,29 @@ final class HubSceneController {
         colliders = builder.colliders
         walkable = builder.walkable
         alarmLight = builder.alarmLight
+        airlock = builder.airlockRig
         navGrid = NavGrid(walkable: walkable, blocked: colliders.map(\.navRect), radius: Self.playerRadius)
-        consoles = Self.makeConsoles(layout)
+        consoles = Self.makeConsoles(layout, incidents: incidents)
         rebuildMarkers()
     }
 
-    private static func makeConsoles(_ layout: StationLayout) -> [HubConsole] {
-        var result: [HubConsole] = [
+    private static func makeConsoles(_ layout: StationLayout, incidents: [StationIncident]) -> [HubConsole] {
+        // Notfälle zuerst: am gleichen Standpunkt haben sie Vorrang vor der normalen Konsole
+        var result: [HubConsole] = incidents.map { incident in
+            let location = incident.site.hubLocation
+            return HubConsole(id: .incident(incident.id), title: incident.kind.title, prompt: incident.kind.prompt,
+                              symbol: incident.kind.symbol, position: location.stand, focus: location.focus,
+                              isAvailable: true, markerHeight: incident.kind == .hullBreach ? 2.75 : 2.45)
+        }
+        result += [
             HubConsole(id: .upgrades, title: "Holotisch", prompt: "Upgrade-Terminal öffnen", symbol: "cpu",
                        position: StationBuilder.holotablePosition + SIMD3(0, 0, 1.4),
                        focus: StationBuilder.holotablePosition + SIMD3(0, 1, 0), isAvailable: true, markerHeight: 2.35),
             HubConsole(id: .escape, title: "Luftschleuse", prompt: "Escape-Run starten", symbol: "door.left.hand.open",
                        position: SIMD3(0, 0, -10.2), focus: SIMD3(0, 1.6, -12), isAvailable: true, markerHeight: 3.4),
-            HubConsole(id: .spacewalk, title: "Wartungsluke", prompt: "Spacewalk vorbereiten", symbol: "figure.walk.motion",
-                       position: StationBuilder.hatchPosition, focus: StationBuilder.hatchPosition + SIMD3(0.95, 0.8, 0),
-                       isAvailable: true, markerHeight: 2.0),
+            HubConsole(id: .spacewalk, title: "EVA-Schleuse", prompt: "Spacewalk vorbereiten", symbol: "figure.walk.motion",
+                       position: EVAAirlock.corridorPoint, focus: SIMD3(-4.4, 1.4, EVAAirlock.doorZ),
+                       isAvailable: true, markerHeight: 2.5),
         ]
         for room in ModuleRoom.all {
             let definition = StationCatalog.definition(room.id)
@@ -228,6 +252,40 @@ final class HubSceneController {
         return result
     }
 
+    // MARK: - Notfälle
+
+    /// Offene Notfälle anzeigen (Konsolen + 3D-Effekte).
+    func setIncidents(_ newIncidents: [StationIncident]) {
+        guard newIncidents != incidents else { return }
+        incidents = newIncidents
+        let ids = Set(newIncidents.map(\.id))
+        for (id, node) in incidentNodes where !ids.contains(id) {
+            node.removeFromParentNode()
+            incidentNodes[id] = nil
+        }
+        for incident in newIncidents where incidentNodes[incident.id] == nil {
+            let node = IncidentEffects.make(for: incident)
+            incidentRoot.addChildNode(node)
+            incidentNodes[incident.id] = node
+        }
+        consoles = Self.makeConsoles(layout, incidents: newIncidents)
+        rebuildMarkers()
+        // Laufende Route zu einem behobenen Notfall abbrechen
+        if case .incident(let id)? = routeConsole?.id, !ids.contains(id) { cancelRoute() }
+    }
+
+    /// Asteroideneinschlag: Erschütterung, Alarm, rotes Licht.
+    func playImpact() {
+        shake = 1.2
+        AudioManager.shared.play(.asteroidImpact)
+        Task { @MainActor in
+            for _ in 0..<2 {
+                try? await Task.sleep(for: .milliseconds(650))
+                AudioManager.shared.play(.stationAlarm)
+            }
+        }
+    }
+
     // MARK: - Marker
 
     /// Setzt, welche Konsolen ein Abzeichen tragen (Produktion bereit, Minispiel frei …).
@@ -243,13 +301,16 @@ final class HubSceneController {
         for console in consoles {
             var locked = false
             if case .module(let id) = console.id, layout.state(id).level == 0 { locked = true }
-            let tint: UIColor = badges.contains(console.id)
+            var isIncident = false
+            if case .incident = console.id { isIncident = true }
+            let tint: UIColor = isIncident ? UIColor(red: 1, green: 0.28, blue: 0.18, alpha: 1)
+                : badges.contains(console.id)
                 ? UIColor(red: 1, green: 0.78, blue: 0.28, alpha: 1)
                 : (locked ? UIColor(white: 0.6, alpha: 1) : UIColor(red: 0.35, green: 0.88, blue: 1, alpha: 1))
-            let plane = SCNPlane(width: 0.42, height: 0.42)
+            let plane = SCNPlane(width: isIncident ? 0.55 : 0.42, height: isIncident ? 0.55 : 0.42)
             let material = SCNMaterial()
             material.lightingModel = .constant
-            material.diffuse.contents = HubGraphics.marker(symbol: console.symbol, tint: tint, badge: badges.contains(console.id))
+            material.diffuse.contents = HubGraphics.marker(symbol: console.symbol, tint: tint, badge: badges.contains(console.id) || isIncident)
             material.writesToDepthBuffer = false
             material.isDoubleSided = true
             plane.materials = [material]
@@ -286,7 +347,7 @@ final class HubSceneController {
 
     /// Tippen auf den Bildschirm: Konsolen-Marker/-Objekt → hinlaufen, sonst zum Bodenpunkt laufen.
     func handleTap(at point: CGPoint) {
-        guard let view else { return }
+        guard let view, cinematic == nil else { return }
         // 1. Marker in Bildschirmnähe (großzügige Trefferfläche für Daumen)
         var best: (HubConsole, CGFloat)?
         for console in consoles {
@@ -364,6 +425,15 @@ final class HubSceneController {
 
     private func frame(_ dt: Float) {
         let dt = min(dt, 1.0 / 20.0)
+        shake = max(0, shake - dt * 1.4)
+        if cinematic != nil {
+            updateCinematic(dt)
+            fadeNearMarkers()
+            updateMap(dt)
+            let t = Float(CACurrentMediaTime())
+            alarmLight?.intensity = CGFloat(30 + 150 * max(0, sin(t * 2.2)))
+            return
+        }
 
         // Bewegung relativ zur Kamerablickrichtung
         var desired = SIMD3<Float>.zero
@@ -425,6 +495,14 @@ final class HubSceneController {
 
         fadeNearMarkers()
 
+        updateMap(dt)
+
+        // Notbeleuchtung pulsiert – die Station ist beschädigt (stärker nach einem Einschlag)
+        let t = Float(CACurrentMediaTime())
+        alarmLight?.intensity = CGFloat(30 + 150 * max(0, sin(t * 2.2)) + 900 * shake)
+    }
+
+    private func updateMap(_ dt: Float) {
         mapTimer += dt
         if mapTimer > 0.1 || dt == 0 {
             mapTimer = 0
@@ -432,10 +510,6 @@ final class HubSceneController {
             if simd_distance(flat, mapPosition) > 0.05 { mapPosition = flat }
             if abs(angleDelta(mapHeading, heading)) > 0.05 { mapHeading = heading }
         }
-
-        // Notbeleuchtung pulsiert – die Station ist beschädigt
-        let t = Float(CACurrentMediaTime())
-        alarmLight?.intensity = CGFloat(30 + 150 * max(0, sin(t * 2.2)))
     }
 
     /// Marker direkt vor der Kamera ausblenden (sonst füllen sie den Bildschirm).
@@ -530,7 +604,7 @@ final class HubSceneController {
         }
 
         // Position direkt aus Winkel + Abstand – kein Positions-Lerp, der durch Wände schneiden könnte
-        cameraNode.simdPosition = focus + direction * currentDistance
+        cameraNode.simdPosition = focus + direction * currentDistance + shakeOffset()
         // Up-Vektor explizit, sonst übernimmt `simdLook(at:)` eine evtl. schon gekippte Ausrichtung
         cameraNode.simdLook(at: focus + SIMD3(0, 0.1, 0), up: SIMD3(0, 1, 0), localFront: SIMD3(0, 0, -1))
         // Sehr nah an der Kamera: Modell ausblenden, statt hineinzuschauen
@@ -546,15 +620,295 @@ final class HubSceneController {
         if nearest != nearbyConsole { nearbyConsole = nearest }
     }
 
-    private func angleDelta(_ from: Float, _ to: Float) -> Float {
+    func angleDelta(_ from: Float, _ to: Float) -> Float {
         var delta = to - from
         while delta > .pi { delta -= 2 * .pi }
         while delta < -.pi { delta += 2 * .pi }
         return delta
     }
 
-    private func approachAngle(_ current: Float, _ target: Float, rate: Float) -> Float {
+    func approachAngle(_ current: Float, _ target: Float, rate: Float) -> Float {
         current + angleDelta(current, target) * min(1, rate)
+    }
+}
+
+// MARK: - Kamerafahrten (Schleuse, Schnellreise)
+
+extension HubSceneController {
+    /// Spielt die Schleusen-Sequenz hinaus ins All; `completion` wechselt danach in den Spacewalk.
+    func playAirlockExit(completion: @escaping () -> Void) {
+        let walkDistance = simd_distance(SIMD2(position.x, position.z), SIMD2(EVAAirlock.corridorPoint.x, EVAAirlock.corridorPoint.z))
+            + abs(EVAAirlock.corridorPoint.x - EVAAirlock.chamberPoint.x)
+        var cinematic = makeCinematic(.exit, completion: completion)
+        cinematic.walk = max(1.0, walkDistance / 2.6)
+        begin(cinematic)
+    }
+
+    /// Rückkehr vom Spacewalk: Sequenz in umgekehrter Richtung, danach wieder Steuerung.
+    func playAirlockEntry(completion: (() -> Void)? = nil) {
+        position = SIMD3(EVAAirlock.outerX - 0.5, 0, EVAAirlock.doorZ)
+        heading = EVAAirlock.headingIn
+        airlock?.reset(innerOpen: 0, outerOpen: 1)
+        fade = 1
+        begin(makeCinematic(.entry, completion: completion))
+    }
+
+    /// Kurze Abblende zu einem Standpunkt (Schnellzugriff aus der Ferne).
+    func quickTravel(to point: SIMD3<Float>, heading newHeading: Float, completion: (() -> Void)? = nil) {
+        begin(makeCinematic(.travel(to: point, heading: newHeading), completion: completion))
+    }
+
+    /// Tippen während der Sequenz (nach dem ersten Mal erlaubt).
+    func skipCinematic() {
+        guard var cinematic, AirlockSequence.isSkippable else { return }
+        switch cinematic.kind {
+        case .exit:
+            // Direkt in die Abblende springen
+            cinematic.time = max(cinematic.time, cinematic.duration - 0.35)
+            cinematic.fired.formUnion(0..<20)
+        case .entry:
+            cinematic.time = cinematic.duration
+            cinematic.fired.formUnion(0..<20)
+        case .travel:
+            return
+        }
+        self.cinematic = cinematic
+    }
+
+    private func makeCinematic(_ kind: AirlockCinematic.Kind, completion: (() -> Void)?) -> AirlockCinematic {
+        AirlockCinematic(kind: kind, startPosition: position, startHeading: heading,
+                         startCamera: cameraNode.simdPosition, startLook: focus + SIMD3(0, 0.1, 0), completion: completion)
+    }
+
+    private func begin(_ newCinematic: AirlockCinematic) {
+        cancelRoute()
+        moveInput = .zero
+        velocity = .zero
+        faceTarget = nil
+        cinematic = newCinematic
+        isCinematic = true
+        if case .travel = newCinematic.kind {
+            cinematicPhase = "schnellreise"
+        } else {
+            cinematicPhase = "start"
+        }
+        updateCinematic(0)
+    }
+
+    func updateCinematic(_ dt: Float) {
+        guard var c = cinematic else { return }
+        c.time += dt
+        let t = c.time
+        let previous = position
+        switch c.kind {
+        case .exit: exitFrame(&c, t)
+        case .entry: entryFrame(&c, t)
+        case .travel(let point, let newHeading):
+            setFade(Double(min(1, t / 0.22)) - Double(max(0, (t - 0.3) / 0.25)))
+            if t >= 0.25, !c.fired.contains(0) {
+                c.fired.insert(0)
+                position = point
+                heading = newHeading
+                updateCamera(0)
+            }
+        }
+        if case .travel = c.kind {} else {
+            let speed = dt > 0 ? simd_length(SIMD2(position.x - previous.x, position.z - previous.z)) / dt : 0
+            animator?.update(deltaTime: dt, speed: speed)
+            avatar.root.simdPosition = position
+            avatar.root.simdEulerAngles = SIMD3(0, heading, 0)
+        }
+        cinematic = c
+        if t >= c.duration { finishCinematic() }
+    }
+
+    private func finishCinematic() {
+        guard let c = cinematic else { return }
+        cinematic = nil
+        isCinematic = false
+        cinematicPhase = ""
+        switch c.kind {
+        case .exit:
+            AirlockSequence.markSeen()
+            setFade(1)
+        case .entry:
+            AirlockSequence.markSeen()
+            position = EVAAirlock.corridorPoint
+            heading = EVAAirlock.headingIn
+            avatar.root.simdPosition = position
+            avatar.root.simdEulerAngles = SIMD3(0, heading, 0)
+            avatar.body.simdEulerAngles = .zero
+            airlock?.reset(innerOpen: 1, outerOpen: 0)
+            updateCamera(0)
+            setFade(0)
+        case .travel:
+            setFade(0)
+        }
+        c.completion?()
+    }
+
+    private func fire(_ c: inout AirlockCinematic, _ mark: Int, at time: Float, _ t: Float, _ action: () -> Void) {
+        guard t >= time, !c.fired.contains(mark) else { return }
+        c.fired.insert(mark)
+        action()
+    }
+
+    private func setPhase(_ name: String) {
+        if cinematicPhase != name { cinematicPhase = name }
+    }
+
+    private func setFade(_ value: Double) {
+        let clamped = min(max(value, 0), 1)
+        if abs(clamped - fade) > 0.015 || ((clamped == 0 || clamped == 1) && clamped != fade) { fade = clamped }
+    }
+
+    private func smooth(_ a: Float, _ b: Float, _ x: Float) -> Float {
+        let t = simd_clamp((x - a) / (b - a), 0, 1)
+        return t * t * (3 - 2 * t)
+    }
+
+    private func placeCinematicCamera(_ p: SIMD3<Float>, look: SIMD3<Float>) {
+        cameraNode.simdPosition = p + shakeOffset()
+        cameraNode.simdLook(at: look, up: SIMD3(0, 1, 0), localFront: SIMD3(0, 0, -1))
+        avatar.root.opacity = 1
+    }
+
+    /// Hinaus: betreten, Innentür zu, Druckausgleich, Außentür auf, hinausgesogen, Abblende.
+    private func exitFrame(_ c: inout AirlockCinematic, _ t: Float) {
+        let w = c.walk
+        let rig = airlock
+        let head = SIMD3<Float>(0, 1.3, 0)
+        if t < w {
+            setPhase("betreten")
+            // Weg: Start → vor die Tür → Kammermitte (nach Streckenanteil)
+            let a = c.startPosition, b = EVAAirlock.corridorPoint, d = EVAAirlock.chamberPoint
+            let l1 = simd_distance(a, b), l2 = simd_distance(b, d)
+            let s = smooth(0, 1, t / w) * (l1 + l2)
+            position = s < l1 ? simd_mix(a, b, SIMD3(repeating: s / max(l1, 0.001)))
+                              : simd_mix(b, d, SIMD3(repeating: (s - l1) / max(l2, 0.001)))
+            let target = s < l1 && l1 > 0.2 ? atan2(-(b - a).x, -(b - a).z) : EVAAirlock.headingOut
+            heading = approachAngle(heading, target, rate: 0.2)
+            let k = smooth(0, 1, t / w)
+            placeCinematicCamera(simd_mix(c.startCamera, AirlockSequence.cameraBack, SIMD3(repeating: k)),
+                                 look: simd_mix(c.startLook, position + head, SIMD3(repeating: k)))
+            return
+        }
+        let r = t - w
+        position = EVAAirlock.chamberPoint
+        heading = approachAngle(heading, EVAAirlock.headingOut, rate: 0.15)
+        fire(&c, 1, at: 0, r) { AudioManager.shared.play(.airlockDoorClose); Haptics.tap() }
+        rig?.setInnerDoor(1 - smooth(0, 0.6, r))
+        fire(&c, 2, at: 0.6, r) { AudioManager.shared.play(.stationAlarm) }
+        fire(&c, 3, at: 0.8, r) { AudioManager.shared.play(.airlockHiss) }
+        fire(&c, 4, at: 1.6, r) { AudioManager.shared.play(.stationAlarm) }
+        let alarm: Float = r > 0.6 && r < 3.6 ? 1 : 0
+        rig?.setAlarm(alarm, time: r)
+        if r < 0.6 {
+            setPhase("innentuer")
+        } else if r < 2.4 {
+            setPhase("druckausgleich")
+            rig?.setFog(1, drift: SIMD3(-1.8 * smooth(0.6, 2.4, r), 0.2, 0))
+        } else {
+            rig?.setFog(0)
+        }
+        fire(&c, 5, at: 2.4, r) { AudioManager.shared.play(.airlockDoorOpen); self.shake = max(self.shake, 0.5) }
+        rig?.setOuterDoor(smooth(2.4, 2.9, r))
+        rig?.setVent(r > 2.5 ? 1 : 0)
+        // Kamera: Blick zurück (Innentür), dann Schwenk zur Außentür
+        let pan = smooth(0.7, 2.1, r)
+        var camera = simd_mix(AirlockSequence.cameraBack, AirlockSequence.cameraFront, SIMD3(repeating: pan))
+        var look = simd_mix(position + head, AirlockSequence.lookFront, SIMD3(repeating: pan))
+        if r >= 2.9 {
+            setPhase("hinaus")
+            fire(&c, 6, at: 2.9, r) {
+                AudioManager.shared.play(.airlockHiss)
+                Haptics.launch()
+                self.shake = 1
+            }
+            // Hinausgesogen: beschleunigt Richtung All, leicht abhebend und taumelnd
+            let k = simd_clamp((r - 2.9) / 1.1, 0, 1)
+            position = simd_mix(EVAAirlock.chamberPoint, SIMD3(-8.4, 0.6, EVAAirlock.doorZ), SIMD3(repeating: k * k))
+            avatar.body.simdEulerAngles = SIMD3(-0.9 * k, 0, 0.4 * sin(r * 9) * k)
+            look = simd_mix(AirlockSequence.lookFront, position + SIMD3(0, 1.0, 0), SIMD3(repeating: smooth(0, 0.4, k)))
+            camera += SIMD3(-0.4, 0, -0.2) * k
+        } else if r >= 2.4 {
+            setPhase("aussentuer")
+        }
+        placeCinematicCamera(camera, look: look)
+        setFade(Double(smooth(3.5, 4.2, r)))
+    }
+
+    /// Hinein: einschweben, Außentür zu, Druck aufbauen, Innentür auf, hinaus in den Korridor.
+    private func entryFrame(_ c: inout AirlockCinematic, _ t: Float) {
+        let rig = airlock
+        let head = SIMD3<Float>(0, 1.3, 0)
+        setFade(Double(1 - smooth(0, 0.5, t)))
+        let start = SIMD3<Float>(EVAAirlock.outerX - 0.5, 0.35, EVAAirlock.doorZ)
+        var camera = AirlockSequence.cameraFront
+        var look = position + head
+        if t < 1.0 {
+            setPhase("einschweben")
+            let k = 1 - pow(1 - t, 2)
+            position = simd_mix(start, EVAAirlock.chamberPoint, SIMD3(repeating: k))
+            avatar.body.simdEulerAngles = SIMD3(-0.5 * (1 - k), 0, 0)
+            rig?.setAlarm(1, time: t)
+            fire(&c, 0, at: 0, t) { AudioManager.shared.play(.airlockHiss) }
+        } else {
+            avatar.body.simdEulerAngles = .zero
+        }
+        fire(&c, 1, at: 1.0, t) { AudioManager.shared.play(.airlockDoorClose); Haptics.tap() }
+        rig?.setOuterDoor(1 - smooth(1.0, 1.5, t))
+        if t >= 1.0, t < 1.5 { setPhase("aussentuer") }
+        if t >= 1.5, t < 2.9 {
+            setPhase("druckaufbau")
+            rig?.setFog(0.8)
+        } else if t >= 2.9 {
+            rig?.setFog(0)
+        }
+        fire(&c, 2, at: 1.5, t) { AudioManager.shared.play(.airlockHiss) }
+        if t >= 1.0 { rig?.setAlarm(t < 2.6 ? 1 : 0, time: t) }
+        fire(&c, 3, at: 2.6, t) { AudioManager.shared.play(.countdownGo) }
+        fire(&c, 4, at: 2.9, t) { AudioManager.shared.play(.airlockDoorOpen) }
+        rig?.setInnerDoor(smooth(2.9, 3.4, t))
+        let pan = smooth(1.6, 2.8, t)
+        camera = simd_mix(AirlockSequence.cameraFront, AirlockSequence.cameraBack, SIMD3(repeating: pan))
+        if t >= 1.0 { look = EVAAirlock.chamberPoint + head }
+        if t >= 3.3 {
+            setPhase("zurueck")
+            let k = smooth(3.3, 4.5, t)
+            position = simd_mix(EVAAirlock.chamberPoint, EVAAirlock.corridorPoint, SIMD3(repeating: k))
+            heading = EVAAirlock.headingIn
+            look = position + head
+            let follow = followPose()
+            let blend = smooth(3.6, 4.6, t)
+            camera = simd_mix(camera, follow.position, SIMD3(repeating: blend))
+            look = simd_mix(look, follow.look, SIMD3(repeating: blend))
+        }
+        placeCinematicCamera(camera, look: look)
+    }
+
+    /// Kameraposition „fest hinter der Figur“ für die aktuelle Position (ohne Glättung).
+    private func followPose() -> (position: SIMD3<Float>, look: SIMD3<Float>) {
+        let focus = position + SIMD3(0, 1.6, 0)
+        let pitch = Self.defaultPitch
+        let direction = SIMD3<Float>(sin(heading) * cos(pitch), -sin(pitch), cos(heading) * cos(pitch))
+        var distance: Float = 3.2
+        let hits = scene.rootNode.hitTestWithSegment(
+            from: SCNVector3(focus), to: SCNVector3(focus + direction * 3.5),
+            options: [
+                SCNHitTestOption.categoryBitMask.rawValue: StationBuilder.collisionCategory,
+                SCNHitTestOption.searchMode.rawValue: SCNHitTestSearchMode.closest.rawValue,
+                SCNHitTestOption.backFaceCulling.rawValue: false,
+            ]
+        )
+        if let hit = hits.first { distance = max(0.5, simd_distance(focus, SIMD3(hit.worldCoordinates)) - 0.3) }
+        return (focus + direction * distance, focus + SIMD3(0, 0.1, 0))
+    }
+
+    func shakeOffset() -> SIMD3<Float> {
+        guard shake > 0 else { return .zero }
+        let t = Float(CACurrentMediaTime())
+        return SIMD3(sin(t * 53), sin(t * 41 + 1), sin(t * 47 + 2)) * 0.07 * min(shake, 1)
     }
 }
 

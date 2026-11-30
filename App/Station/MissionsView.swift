@@ -123,6 +123,25 @@ struct SpacewalkLaunchView: View {
             StationSheetHeader(title: "Wartungsluke") { dismiss() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    if let breach = station.incidents.first(where: { $0.kind == .hullBreach }) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label("Notfall: \(breach.site.title)", systemImage: "burst.fill")
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
+                                .foregroundStyle(Theme.alert)
+                            Text("Ein Asteroid hat die Hülle durchschlagen. Der Notfall-Einsatz zählt nicht zum Tageslimit.")
+                                .font(.system(size: 14, design: .rounded))
+                                .foregroundStyle(Theme.textSecondary)
+                            Button {
+                                hubActions.startIncidentSpacewalk(breach.id)
+                            } label: {
+                                Label("Notfall-Spacewalk starten", systemImage: "exclamationmark.triangle.fill")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(HoloButtonStyle(tint: Theme.alert))
+                        }
+                        .padding(14)
+                        .panel()
+                    }
                     Text("Raus an die Außenhülle: Repariere Schäden und baue Erz auf nahen Asteroiden ab. Die Halteleine begrenzt deine Reichweite, der Sauerstoff die Zeit.")
                         .font(.system(size: 15, design: .rounded))
                         .foregroundStyle(Theme.textSecondary)
@@ -132,7 +151,8 @@ struct SpacewalkLaunchView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Label("Halten an Schadstellen repariert die Hülle", systemImage: "bolt.trianglebadge.exclamationmark.fill")
                         Label("Halten an Asteroiden baut Erz ab (Schrott)", systemImage: "circle.hexagongrid.fill")
-                        Label("Joystick: schweben · Wischen: umsehen", systemImage: "hand.draw.fill")
+                        Label("Gleiten: vorwärts schweben · seitlich: drehen", systemImage: "hand.draw.fill")
+                        Label("Auf/Ab-Knöpfe: Höhe · Höhe passt sich zum Ziel an", systemImage: "arrow.up.arrow.down")
                     }
                     .font(.system(size: 14, weight: .medium, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)

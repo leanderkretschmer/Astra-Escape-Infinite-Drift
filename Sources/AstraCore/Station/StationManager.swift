@@ -153,10 +153,11 @@ public final class StationManager {
 
     /// Debug/UI-Tests: löst sofort einen Notfall der Art aus.
     @discardableResult
-    public func triggerIncident(_ kind: IncidentKind) -> StationIncident? {
+    public func triggerIncident(_ kind: IncidentKind, site: IncidentSite? = nil) -> StationIncident? {
         refresh()
         settleAllBanks(at: clock())
-        guard let incident = IncidentPlanner.trigger(kind, in: &incidentState, now: clock(), built: builtModules) else { return nil }
+        guard let incident = IncidentPlanner.trigger(kind, in: &incidentState, now: clock(), built: builtModules,
+                                                     site: site) else { return nil }
         persist()
         return incident
     }

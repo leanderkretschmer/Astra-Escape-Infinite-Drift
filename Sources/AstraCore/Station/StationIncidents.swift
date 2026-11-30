@@ -214,7 +214,7 @@ public enum IncidentPlanner {
 
     /// Wählt Art und Ort. `forced` erzwingt eine Art (Debug/Tests).
     static func make(serial: Int, seed: UInt64, at date: Date, built: Set<StationModuleID>,
-                     open: [StationIncident], forced: IncidentKind? = nil) -> StationIncident? {
+                     open: [StationIncident], forced: IncidentKind? = nil, site forcedSite: IncidentSite? = nil) -> StationIncident? {
         var rng = rng(seed: seed, serial: serial, salt: 0x517E)
         let used = Set(open.map(\.site))
         func sites(for kind: IncidentKind) -> [IncidentSite] {
@@ -241,6 +241,9 @@ public enum IncidentPlanner {
             kind = chosen
         }
         let candidates = sites(for: kind)
+        if let forcedSite, candidates.contains(forcedSite) {
+            return StationIncident(id: serial, kind: kind, site: forcedSite, startedAt: date)
+        }
         let site = candidates[Int.random(in: 0..<candidates.count, using: &rng)]
         return StationIncident(id: serial, kind: kind, site: site, startedAt: date)
     }
@@ -295,9 +298,9 @@ public enum IncidentPlanner {
 
     /// Löst sofort einen Notfall aus (Debug/UI-Tests). `nil`, wenn kein passender Ort frei ist.
     public static func trigger(_ kind: IncidentKind, in state: inout IncidentState, now: Date,
-                               built: Set<StationModuleID>) -> StationIncident? {
+                               built: Set<StationModuleID>, site: IncidentSite? = nil) -> StationIncident? {
         guard let incident = make(serial: state.serial, seed: state.seed, at: now, built: built,
-                                  open: state.open, forced: kind) else { return nil }
+                                  open: state.open, forced: kind, site: site) else { return nil }
         state.open.append(incident)
         state.serial += 1
         return incident

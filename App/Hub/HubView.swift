@@ -1,5 +1,6 @@
 import AstraCore
 import SwiftUI
+import simd
 
 /// Hub-Bildschirm. Der `HubSceneController` wird beim ersten Erscheinen mit dem aktuellen
 /// Stationsausbau erzeugt (nicht im `init`, sonst würde jede Neuberechnung eine Station bauen).
@@ -30,6 +31,7 @@ enum HubSheet: Identifiable, Equatable {
     case missions
     case spacewalk
     case minigame(MinigameID)
+    case incident(Int)
 
     var id: String {
         switch self {
@@ -37,6 +39,7 @@ enum HubSheet: Identifiable, Equatable {
         case .missions: "missions"
         case .spacewalk: "spacewalk"
         case .minigame(let game): "minigame.\(game.rawValue)"
+        case .incident(let id): "incident.\(id)"
         }
     }
 }
@@ -50,6 +53,9 @@ private struct HubContent: View {
     @State private var sheet: HubSheet?
     @State private var badges: Set<HubConsole.Action> = []
     @State private var toast: String?
+    @State private var alerts = IncidentAlerts.shared
+    /// Nach dem Hinlaufen zur Schleuse direkt die Sequenz starten (Wert = Notfall-ID oder nil).
+    @State private var pendingAirlockExit: Int??
 
     private var station: StationManager { coordinator.station }
 
@@ -63,10 +69,10 @@ private struct HubContent: View {
             // Tippen = hinlaufen
             Color.clear
                 .contentShape(Rectangle())
-                .gesture(glideGesture)
+                .gesture(glideGesture, including: hub.isCinematic ? .none : .all)
                 .simultaneousGesture(SpatialTapGesture().onEnded { value in
                     hub.handleTap(at: value.location)
-                })
+                }, including: hub.isCinematic ? .none : .all)
                 .ignoresSafeArea()
 
             if let glide {
@@ -82,8 +88,21 @@ private struct HubContent: View {
                 .accessibilityIdentifier("hub.debug.pose")
                 .accessibilityValue(String(format: "%.2f,%.2f,%.3f", hub.mapPosition.x, hub.mapPosition.y, hub.mapHeading))
                 .allowsHitTesting(false)
+            Color.clear
+                .frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityIdentifier("hub.debug.incidents")
+                .accessibilityValue(station.incidents.map { "\($0.id):\($0.kind.rawValue)" }.joined(separator: ";"))
+                .allowsHitTesting(false)
+            Color.clear
+                .frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityIdentifier("hub.debug.cinematic")
+                .accessibilityValue(hub.cinematicPhase.isEmpty ? "none" : hub.cinematicPhase)
+                .allowsHitTesting(false)
             #endif
 
+            if !hub.isCinematic {
             VStack(spacing: 0) {
                 topBar
                 HStack(alignment: .top) {
@@ -99,6 +118,17 @@ private struct HubContent: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 4)
+            .transition(.opacity)
+            }
+
+            Color.black
+                .opacity(hub.fade)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+
+            if hub.isCinematic, hub.cinematicPhase != "schnellreise" {
+                cinematicSkipLayer
+            }
 
             if let toast {
                 Text(toast)
@@ -111,6 +141,7 @@ private struct HubContent: View {
             }
         }
         .animation(.snappy, value: toast)
+        .animation(.easeInOut(duration: 0.3), value: hub.isCinematic)
         .fullScreenCover(isPresented: $showsSettings) {
             SettingsView()
                 .environment(coordinator)
@@ -119,6 +150,10 @@ private struct HubContent: View {
         .onAppear {
             hub.start()
             refresh()
+            if coordinator.hubEntersThroughAirlock {
+                coordinator.hubEntersThroughAirlock = false
+                hub.playAirlockEntry()
+            }
             applyDebugLaunchArguments()
         }
         .onDisappear { hub.stop() }
@@ -134,7 +169,23 @@ private struct HubContent: View {
         }
         .onChange(of: hub.lastArrival) { _, arrival in
             guard let arrival, let console = hub.consoles.first(where: { $0.id == arrival.action }) else { return }
+            if let pending = pendingAirlockExit, console.id == .spacewalk || console.id == pending.map(HubConsole.Action.incident) {
+                pendingAirlockExit = nil
+                runAirlockExit(incident: pending)
+                return
+            }
             interact(with: console)
+        }
+        .onChange(of: alerts.walkRequest) { _, request in
+            guard let request else { return }
+            alerts.walkRequest = nil
+            guard !hub.isCinematic else { return }
+            sheet = nil
+            hub.walk(to: .incident(request))
+        }
+        .onChange(of: alerts.lastNew) { _, incident in
+            refresh()
+            if incident?.kind == .hullBreach { hub.playImpact() }
         }
         .sheet(item: $sheet) { sheet in
             Group {
@@ -143,6 +194,7 @@ private struct HubContent: View {
                 case .missions: MissionsView()
                 case .spacewalk: SpacewalkLaunchView()
                 case .minigame(let game): MinigameContainer(game: game)
+                case .incident(let id): IncidentRepairView(incidentID: id)
                 }
             }
             .environment(coordinator)
@@ -310,7 +362,8 @@ private struct HubContent: View {
 
     private var hubActions: HubActions {
         HubActions(
-            startSpacewalk: { closeSheet { startSpacewalk() } },
+            startSpacewalk: { closeSheet { beginAirlockExit(incident: nil) } },
+            startIncidentSpacewalk: { id in closeSheet { beginAirlockExit(incident: id) } },
             openShop: { closeSheet { coordinator.openShop() } },
             startEscape: { closeSheet { coordinator.startEscape() } },
             openMissions: { closeSheet { sheet = .missions } },
@@ -327,11 +380,58 @@ private struct HubContent: View {
         }
     }
 
-    private func startSpacewalk() {
-        if !coordinator.startSpacewalk() {
+    /// Zur EVA-Schleuse (laufen bzw. aus der Ferne kurz abblenden) und die Sequenz abspielen.
+    private func beginAirlockExit(incident: Int?) {
+        guard !hub.isCinematic else { return }
+        if incident == nil, station.spacewalksRemaining == 0 {
             Haptics.denied()
             sheet = .spacewalk
+            return
         }
+        let door = SIMD2(EVAAirlock.corridorPoint.x, EVAAirlock.corridorPoint.z)
+        let distance = simd_distance(hub.mapPosition, door)
+        if distance < 1.6 {
+            runAirlockExit(incident: incident)
+        } else if distance > 9 {
+            hub.quickTravel(to: EVAAirlock.corridorPoint, heading: EVAAirlock.headingOut) {
+                runAirlockExit(incident: incident)
+            }
+        } else {
+            pendingAirlockExit = .some(incident)
+            hub.walk(to: incident.map(HubConsole.Action.incident) ?? .spacewalk)
+        }
+    }
+
+    private func runAirlockExit(incident: Int?) {
+        hub.playAirlockExit {
+            if !coordinator.startSpacewalk(incident: incident) {
+                Haptics.denied()
+                hub.playAirlockEntry()
+            }
+        }
+    }
+
+    /// Tippen während der Sequenz: überspringen (nach dem ersten Mal).
+    private var cinematicSkipLayer: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .ignoresSafeArea()
+            .onTapGesture { hub.skipCinematic() }
+            .overlay(alignment: .bottom) {
+                if AirlockSequence.isSkippable {
+                    Text("Tippen zum Überspringen")
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(Theme.textSecondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .panel(cornerRadius: 12)
+                        .padding(.bottom, 40)
+                        .allowsHitTesting(false)
+                }
+            }
+            .accessibilityElement()
+            .accessibilityIdentifier("cinematic.skip")
+            .accessibilityAddTraits(.isButton)
     }
 
     private func interact(with console: HubConsole) {
@@ -341,6 +441,14 @@ private struct HubContent: View {
         case .escape: coordinator.startEscape()
         case .spacewalk: sheet = .spacewalk
         case .module(let id): sheet = .modules(id)
+        case .incident(let id):
+            guard let incident = station.incident(id) else { return }
+            if incident.kind == .hullBreach {
+                beginAirlockExit(incident: id)
+            } else {
+                Haptics.tap()
+                sheet = .incident(id)
+            }
         }
     }
 
@@ -355,12 +463,15 @@ private struct HubContent: View {
         if station.spacewalksRemaining > 0 { newBadges.insert(.spacewalk) }
         if newBadges != badges { badges = newBadges }
         hub.setBadges(newBadges)
+        hub.setIncidents(station.incidents)
     }
 
 
     /// DEBUG: `-AstraStartSpacewalk`, `-AstraOpenModules [modul]`, `-AstraOpenMissions`, `-AstraOpenSpacewalk`,
     /// `-AstraOpenMinigame <reactorCalibration|sensorScan>` (mit `-AstraMinigameAutostart` direkt ins Spiel),
-    /// `-AstraWalkToConsole <modul|upgrades|escape|spacewalk>`.
+    /// `-AstraWalkToConsole <modul|upgrades|escape|spacewalk>`,
+    /// `-AstraIncident <bug|wires|component|asteroid>` (Notfall sofort auslösen + Banner),
+    /// optional `-AstraIncidentSite <IncidentSite>` (fester Ort).
     private func applyDebugLaunchArguments() {
         #if DEBUG
         guard !Self.didApplyDebugArguments else { return }
@@ -370,6 +481,15 @@ private struct HubContent: View {
             guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1),
                   !arguments[index + 1].hasPrefix("-") else { return nil }
             return arguments[index + 1]
+        }
+        if let kind = value(after: "-AstraIncident").flatMap(Self.debugIncidentKind) {
+            station.refresh()
+            let site = value(after: "-AstraIncidentSite").flatMap(IncidentSite.init(rawValue:))
+            if let incident = station.triggerIncident(kind, site: site) {
+                refresh()
+                IncidentAlerts.shared.show(incident)
+                if kind == .hullBreach { hub.playImpact() }
+            }
         }
         if arguments.contains("-AstraStartSpacewalk") {
             if station.spacewalksRemaining == 0 { station.grantExtraSpacewalk() }
@@ -396,5 +516,15 @@ private struct HubContent: View {
 
     #if DEBUG
     @MainActor private static var didApplyDebugArguments = false
+
+    private static func debugIncidentKind(_ name: String) -> IncidentKind? {
+        switch name.lowercased() {
+        case "bug", "systemfault", "fault": .systemFault
+        case "wires", "wiring", "kabel": .wiring
+        case "component", "bauteil": .component
+        case "asteroid", "hullbreach", "breach": .hullBreach
+        default: nil
+        }
+    }
     #endif
 }
