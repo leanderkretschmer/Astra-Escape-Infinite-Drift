@@ -51,6 +51,7 @@ final class HubSceneController {
     }
 
     // Eingaben (von SwiftUI gesetzt)
+    /// Gleit-Eingabe: x = drehen (rechts positiv), y = vor (positiv) / zurück (negativ), je −1…1.
     @ObservationIgnored var moveInput: SIMD2<Float> = .zero
     @ObservationIgnored var yaw: Float = 0
     @ObservationIgnored var pitch: Float = -0.22
@@ -78,7 +79,6 @@ final class HubSceneController {
     /// Geglätteter Fokuspunkt (Kopf), damit die Kamera nicht ruckelt.
     @ObservationIgnored private var focus = SIMD3<Float>(0, 1.6, 9.5)
     /// Sekunden seit dem letzten manuellen Umsehen.
-    @ObservationIgnored private var timeSinceManualLook: Float = 10
 
     // Tap-to-Walk
     @ObservationIgnored private var route: [SIMD2<Float>] = []
@@ -92,9 +92,14 @@ final class HubSceneController {
     @ObservationIgnored private var badges: Set<HubConsole.Action> = []
     @ObservationIgnored private var mapTimer: Float = 0
 
-    static let defaultPitch: Float = -0.22
-    /// So lange nach einem Wischen dreht die Kamera nicht automatisch nach.
-    static let autoFollowDelay: Float = 0.8
+    /// Feste Kameraneigung (leicht von oben).
+    static let defaultPitch: Float = -0.24
+    /// Drehgeschwindigkeit bei vollem seitlichem Wischen (rad/s).
+    static let turnSpeed: Float = 2.6
+    /// Rückwärtslaufen ist langsamer.
+    static let backwardFactor: Float = 0.5
+    /// Wie schnell die Kamera der Drehung der Figur folgt (1/s).
+    static let cameraFollowRate: Float = 9
 
     static let walkSpeed: Float = 3.2
     static let playerRadius: Float = 0.4
@@ -164,13 +169,6 @@ final class HubSceneController {
 
     func start() { loop?.start() }
     func stop() { loop?.stop() }
-
-    /// Manuelles Umsehen (Wischen). Setzt die Auto-Follow-Pause zurück.
-    func look(yaw newYaw: Float, pitch newPitch: Float) {
-        yaw = newYaw
-        pitch = simd_clamp(newPitch, -1.1, 0.7)
-        timeSinceManualLook = 0
-    }
 
     // MARK: - Station (Neu-)Aufbau
 
@@ -376,10 +374,11 @@ final class HubSceneController {
         if simd_length(moveInput) > 0.05 {
             if !route.isEmpty { cancelRoute() }
             faceTarget = nil
-            let direction = right * moveInput.x + forward * moveInput.y
-            desired = direction * Self.walkSpeed
-            let targetHeading = atan2(-direction.x, -direction.z)
-            heading = approachAngle(heading, targetHeading, rate: 12 * dt)
+            // Drehen um die eigene Achse (rechts = Uhrzeigersinn von oben), Laufen in Blickrichtung
+            heading -= moveInput.x * Self.turnSpeed * dt
+            let facing = SIMD3<Float>(-sin(heading), 0, -cos(heading))
+            let speed = moveInput.y >= 0 ? moveInput.y : moveInput.y * Self.backwardFactor
+            desired = facing * Self.walkSpeed * speed
         } else if !route.isEmpty {
             let flat = SIMD2(position.x, position.z)
             if route.count > 1, simd_distance(flat, route[0]) < 0.3 { route.removeFirst() }
@@ -420,8 +419,7 @@ final class HubSceneController {
         avatar.root.simdPosition = position
         avatar.root.simdEulerAngles = SIMD3(0, heading, 0)
 
-        timeSinceManualLook += dt
-        autoFollow(dt, input: followInput)
+        _ = followInput
         updateCamera(dt)
         updateNearbyConsole()
 
@@ -494,24 +492,10 @@ final class HubSceneController {
         return walkable.map { $0.clamped(p) }.min { simd_distance($0, p) < simd_distance($1, p) } ?? p
     }
 
-    /// Dreht die Kamera beim Laufen sanft hinter den Spieler und führt die Neigung
-    /// auf den Standardwert zurück – so reicht ein Daumen zum Steuern.
-    private func autoFollow(_ dt: Float, input: SIMD2<Float>) {
-        let moving = simd_length(input)
-        guard !isFirstPerson, moving > 0.1, timeSinceManualLook > Self.autoFollowDelay else { return }
-        // Rückwärtslaufen (zur Kamera hin) nicht verfolgen, sonst dreht sich alles um 180°
-        guard input.y > -0.35 else { return }
-        let delta = angleDelta(yaw, heading)
-        guard abs(delta) < 2.4 else { return }
-        // Beim reinen Seitwärtslaufen nur langsam nachdrehen, sonst läuft man im Kreis
-        let forwardShare = max(0, input.y) / moving
-        let rate = 2.2 * min(moving, 1) * (0.25 + 0.75 * forwardShare)
-        yaw += delta * (1 - exp(-rate * dt))
-        pitch += (Self.defaultPitch - pitch) * (1 - exp(-1.5 * dt))
-    }
-
     private func updateCamera(_ dt: Float) {
-        pitch = simd_clamp(pitch, -1.1, 0.7)
+        // Kamera hängt fest hinter der Figur: dreht mit (leicht geglättet), feste Neigung
+        yaw = dt == 0 ? heading : yaw + angleDelta(yaw, heading) * (1 - exp(-Self.cameraFollowRate * dt))
+        pitch = Self.defaultPitch
         let head = position + SIMD3(0, 1.6, 0)
         if isFirstPerson {
             focus = head

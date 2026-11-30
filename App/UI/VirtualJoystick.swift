@@ -61,3 +61,26 @@ struct FixedJoystick: View {
         .accessibilityLabel("Bewegungs-Joystick")
     }
 }
+
+/// Dezente Anzeige des unsichtbaren Gleit-Sticks im Hub: erscheint nur, solange der Finger
+/// auf dem Bildschirm gleitet, an der Stelle, an der er aufgesetzt wurde.
+struct GlideIndicator: View {
+    let origin: CGPoint
+    let offset: CGSize
+    let radius: CGFloat
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .strokeBorder(Color.white.opacity(0.18), lineWidth: 1.5)
+                .frame(width: radius * 2, height: radius * 2)
+            Circle()
+                .fill(Color.white.opacity(0.22))
+                .frame(width: 34, height: 34)
+                .offset(offset)
+        }
+        .position(origin)
+        .allowsHitTesting(false)
+        .transition(.opacity)
+    }
+}

@@ -44,7 +44,9 @@ enum HubSheet: Identifiable, Equatable {
 private struct HubContent: View {
     @Environment(GameCoordinator.self) private var coordinator
     let hub: HubSceneController
-    @State private var lookAnchor: (yaw: Float, pitch: Float)?
+    /// Unsichtbarer Gleit-Stick: Ursprung und aktuelle Auslenkung des Fingers.
+    @State private var glide: (origin: CGPoint, offset: CGSize)?
+    @State private var showsSettings = false
     @State private var sheet: HubSheet?
     @State private var badges: Set<HubConsole.Action> = []
     @State private var toast: String?
@@ -57,16 +59,30 @@ private struct HubContent: View {
             HubSceneView(hub: hub)
                 .ignoresSafeArea()
 
-            // Ganze Fläche: Wischen = Kamera drehen, Tippen = hinlaufen
-            GeometryReader { proxy in
-                Color.clear
-                    .contentShape(Rectangle())
-                    .gesture(lookGesture(width: proxy.size.width))
-                    .simultaneousGesture(SpatialTapGesture().onEnded { value in
-                        hub.handleTap(at: value.location)
-                    })
+            // Ganze Fläche: Gleiten = laufen/drehen (Stick erscheint dort, wo der Finger aufsetzt),
+            // Tippen = hinlaufen
+            Color.clear
+                .contentShape(Rectangle())
+                .gesture(glideGesture)
+                .simultaneousGesture(SpatialTapGesture().onEnded { value in
+                    hub.handleTap(at: value.location)
+                })
+                .ignoresSafeArea()
+
+            if let glide {
+                GlideIndicator(origin: glide.origin, offset: glide.offset, radius: Self.glideRadius)
+                    .ignoresSafeArea()
             }
-            .ignoresSafeArea()
+
+            #if DEBUG
+            // Messpunkt für UI-Tests: Position und Blickrichtung der Figur (unsichtbar)
+            Color.clear
+                .frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityIdentifier("hub.debug.pose")
+                .accessibilityValue(String(format: "%.2f,%.2f,%.3f", hub.mapPosition.x, hub.mapPosition.y, hub.mapHeading))
+                .allowsHitTesting(false)
+            #endif
 
             VStack(spacing: 0) {
                 topBar
@@ -95,6 +111,11 @@ private struct HubContent: View {
             }
         }
         .animation(.snappy, value: toast)
+        .fullScreenCover(isPresented: $showsSettings) {
+            SettingsView()
+                .environment(coordinator)
+                .statusBarHidden()
+        }
         .onAppear {
             hub.start()
             refresh()
@@ -150,13 +171,9 @@ private struct HubContent: View {
             Spacer()
             CurrencyLabel(kind: .credits, amount: coordinator.upgrades.wallet.credits)
             CurrencyLabel(kind: .scrap, amount: coordinator.upgrades.wallet.scrap)
-            Menu {
-                Picker("Escape-Steuerung", selection: $coordinator.controlScheme) {
-                    ForEach(ControlScheme.allCases) { scheme in
-                        Text(scheme.title).tag(scheme)
-                    }
-                }
-                Toggle("Ego-Perspektive", isOn: Binding(get: { hub.isFirstPerson }, set: { hub.isFirstPerson = $0 }))
+            Button {
+                Haptics.tap()
+                showsSettings = true
             } label: {
                 Image(systemName: "gearshape.fill")
                     .font(.system(size: 17, weight: .semibold))
@@ -192,9 +209,6 @@ private struct HubContent: View {
 
     private var bottomControls: some View {
         HStack(alignment: .bottom) {
-            FixedJoystick { vector in
-                hub.moveInput = SIMD2(Float(vector.dx), Float(-vector.dy))
-            }
             Spacer()
             VStack(alignment: .trailing, spacing: 10) {
                 if let console = hub.nearbyConsole {
@@ -266,6 +280,32 @@ private struct HubContent: View {
         .accessibilityLabel(badge ? "\(title), neu" : title)
     }
 
+    // MARK: Gleit-Steuerung
+
+    /// Auslenkung (Punkte) für volle Geschwindigkeit bzw. volle Drehung.
+    static let glideRadius: CGFloat = 70
+
+    private var glideGesture: some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .local)
+            .onChanged { value in
+                let origin = glide?.origin ?? value.startLocation
+                let dx = value.location.x - origin.x
+                let dy = value.location.y - origin.y
+                let length = max(hypot(dx, dy), 0.001)
+                let clamped = min(length, Self.glideRadius)
+                let offset = CGSize(width: dx / length * clamped, height: dy / length * clamped)
+                glide = (origin, offset)
+                // Kleine Totzone gegen Zittern; x = drehen, y = vor/zurück
+                let deadZone: CGFloat = 8
+                let magnitude = clamped < deadZone ? 0 : (clamped - deadZone) / (Self.glideRadius - deadZone)
+                hub.moveInput = SIMD2(Float(dx / length * magnitude), Float(-dy / length * magnitude))
+            }
+            .onEnded { _ in
+                glide = nil
+                hub.moveInput = .zero
+            }
+    }
+
     // MARK: Aktionen
 
     private var hubActions: HubActions {
@@ -317,20 +357,6 @@ private struct HubContent: View {
         hub.setBadges(newBadges)
     }
 
-    private func lookGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 6)
-            .onChanged { value in
-                let anchor = lookAnchor ?? (hub.yaw, hub.pitch)
-                lookAnchor = anchor
-                // Eine Wischbewegung über die ganze Breite ≈ 180°; vertikal etwas träger
-                let sensitivity: Float = .pi / Float(width)
-                hub.look(
-                    yaw: anchor.yaw - Float(value.translation.width) * sensitivity,
-                    pitch: anchor.pitch - Float(value.translation.height) * sensitivity * 0.7
-                )
-            }
-            .onEnded { _ in lookAnchor = nil }
-    }
 
     /// DEBUG: `-AstraStartSpacewalk`, `-AstraOpenModules [modul]`, `-AstraOpenMissions`, `-AstraOpenSpacewalk`,
     /// `-AstraOpenMinigame <reactorCalibration|sensorScan>` (mit `-AstraMinigameAutostart` direkt ins Spiel),
