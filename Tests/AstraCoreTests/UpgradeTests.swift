@@ -75,4 +75,21 @@ struct UpgradeTests {
         #expect(manager.spend(Price(credits: 200, scrap: 5)))
         #expect(manager.wallet == Wallet(credits: 300, scrap: 0))
     }
+
+    @Test func cheatGivesInfiniteFundsAndMaxLevels() {
+        let (manager, store) = manager(credits: 0)
+        manager.activateCheat()
+        #expect(manager.hasInfiniteFunds)
+        #expect(manager.wallet == UpgradeManager.cheatWallet)
+        #expect(UpgradeID.allCases.allSatisfy { manager.isMaxed($0) })
+        // Ausgeben kostet nichts
+        #expect(manager.spend(Price(credits: 50_000_000, scrap: 1_000_000)))
+        #expect(manager.wallet == UpgradeManager.cheatWallet)
+        // Überlebt das Neuladen
+        let reloaded = UpgradeManager(store: store)
+        #expect(reloaded.hasInfiniteFunds)
+        // Ausschalten: wieder normale Preise
+        reloaded.deactivateCheat()
+        #expect(!reloaded.spend(Price(credits: 50_000_000)))
+    }
 }

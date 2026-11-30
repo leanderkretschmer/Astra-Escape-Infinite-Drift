@@ -26,6 +26,8 @@ public struct SaveGame: Sendable, Equatable, Codable {
     public var levels: [String: Int] = [:]
     public var highscore = 0
     public var bestDistance: Double = 0
+    /// Cheat „unendlich Geld“ (optional, damit alte Spielstände lesbar bleiben).
+    public var infiniteFunds: Bool?
 
     public init() {}
 }

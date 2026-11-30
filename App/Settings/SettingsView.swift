@@ -7,6 +7,12 @@ struct SettingsView: View {
     @Environment(\.openURL) private var openURL
     @Bindable private var notifications = NotificationPreferences.shared
     @State private var airlockSeen = UserDefaults.standard.bool(forKey: "astra.airlock.seen")
+    @State private var cheatTaps = 0
+    @State private var lastCheatTap = Date.distantPast
+    @State private var cheatMessage: String?
+
+    /// Antippen nötig; Zähler setzt sich nach 2 s Pause zurück.
+    private static let cheatTapsNeeded = 10
 
     var body: some View {
         @Bindable var coordinator = coordinator
@@ -91,11 +97,15 @@ struct SettingsView: View {
                         notificationSettings
                     }
 
+                    // Versteckter Cheat: 10× antippen → unendlich Geld + alles freigeschaltet
                     Text("Musik & Soundeffekte: CC0 (OpenGameArt, Kenney.nl)")
                         .font(.system(size: 12, design: .rounded))
                         .foregroundStyle(Theme.textSecondary.opacity(0.7))
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: registerCheatTap)
                         .padding(.top, 4)
+                        .accessibilityIdentifier("settings.disclaimer")
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 32)
@@ -103,7 +113,59 @@ struct SettingsView: View {
             .scrollIndicators(.hidden)
         }
         .background(Theme.void.ignoresSafeArea())
+        .overlay(alignment: .bottom) {
+            if let cheatMessage {
+                Text(cheatMessage)
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.textPrimary)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11)
+                    .panel(cornerRadius: 22)
+                    .padding(.bottom, 24)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .accessibilityIdentifier("settings.cheatMessage")
+            }
+        }
+        .animation(.snappy, value: cheatMessage)
         .task { await notifications.refreshAuthorization() }
+    }
+
+    // MARK: Cheat
+
+    private func registerCheatTap() {
+        let now = Date()
+        cheatTaps = now.timeIntervalSince(lastCheatTap) > 2 ? 1 : cheatTaps + 1
+        lastCheatTap = now
+        let remaining = Self.cheatTapsNeeded - cheatTaps
+        if remaining <= 0 {
+            cheatTaps = 0
+            toggleCheat()
+        } else if remaining <= 5 {
+            Haptics.tap()
+            showCheatMessage("Noch \(remaining)×")
+        }
+    }
+
+    private func toggleCheat() {
+        let upgrades = coordinator.upgrades
+        if upgrades.hasInfiniteFunds {
+            upgrades.deactivateCheat()
+            Haptics.denied()
+            showCheatMessage("Cheat aus – Freischaltungen bleiben")
+        } else {
+            upgrades.activateCheat()
+            coordinator.station.debugSetAllModules(level: .max)
+            Haptics.purchase()
+            showCheatMessage("Cheat aktiv: unendlich Geld, alles freigeschaltet")
+        }
+    }
+
+    private func showCheatMessage(_ message: String) {
+        cheatMessage = message
+        Task {
+            try? await Task.sleep(for: .seconds(1.6))
+            if cheatMessage == message { cheatMessage = nil }
+        }
     }
 
     private var notificationSettings: some View {

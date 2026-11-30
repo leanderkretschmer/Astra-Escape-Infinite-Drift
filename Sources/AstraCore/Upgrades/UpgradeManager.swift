@@ -22,6 +22,11 @@ public final class UpgradeManager {
     public private(set) var wallet: Wallet
     public private(set) var highscore: Int
     public private(set) var bestDistance: Double
+    /// Cheat aktiv: Käufe kosten nichts, Brieftasche bleibt voll.
+    public private(set) var hasInfiniteFunds: Bool
+
+    /// Anzeige-/Startwerte der Brieftasche bei aktivem Cheat.
+    public static let cheatWallet = Wallet(credits: 9_999_999, scrap: 99_999)
     private var levels: [UpgradeID: Int]
 
     @ObservationIgnored private let store: any ProgressStore
@@ -32,6 +37,7 @@ public final class UpgradeManager {
         wallet = save.wallet
         highscore = save.highscore
         bestDistance = save.bestDistance
+        hasInfiniteFunds = save.infiniteFunds ?? false
         var parsed: [UpgradeID: Int] = [:]
         for (key, value) in save.levels {
             guard let id = UpgradeID(rawValue: key) else { continue }
@@ -58,7 +64,7 @@ public final class UpgradeManager {
 
     public func canPurchase(_ id: UpgradeID) -> Bool {
         guard let price = nextPrice(for: id) else { return false }
-        return wallet.canAfford(price)
+        return hasInfiniteFunds || wallet.canAfford(price)
     }
 
     // MARK: Aktionen
@@ -66,11 +72,13 @@ public final class UpgradeManager {
     @discardableResult
     public func purchase(_ id: UpgradeID) -> PurchaseResult {
         guard let price = nextPrice(for: id) else { return .maxLevelReached }
-        guard wallet.canAfford(price) else {
+        guard hasInfiniteFunds || wallet.canAfford(price) else {
             return .insufficientFunds(missing: wallet.missing(for: price))
         }
-        wallet.credits -= price.credits
-        wallet.scrap -= price.scrap
+        if !hasInfiniteFunds {
+            wallet.credits -= price.credits
+            wallet.scrap -= price.scrap
+        }
         let newLevel = level(of: id) + 1
         levels[id] = newLevel
         persist()
@@ -96,6 +104,24 @@ public final class UpgradeManager {
         persist()
     }
 
+    // MARK: Cheat
+
+    /// Aktiviert „unendlich Geld“ und setzt alle Upgrades auf die Höchststufe.
+    public func activateCheat() {
+        hasInfiniteFunds = true
+        wallet = Self.cheatWallet
+        for definition in UpgradeCatalog.all {
+            levels[definition.id] = definition.maxLevel
+        }
+        persist()
+    }
+
+    /// Schaltet „unendlich Geld“ wieder aus (Freischaltungen bleiben).
+    public func deactivateCheat() {
+        hasInfiniteFunds = false
+        persist()
+    }
+
     /// Schaltet die nächste Stufe ohne Bezahlung frei (Belohnungs-Werbung „Upgrade per Werbung“).
     @discardableResult
     public func grantNextLevel(_ id: UpgradeID) -> Bool {
@@ -109,6 +135,7 @@ public final class UpgradeManager {
     /// Liefert `false` und ändert nichts, wenn das Guthaben nicht reicht.
     @discardableResult
     public func spend(_ price: Price) -> Bool {
+        if hasInfiniteFunds { return true }
         guard wallet.canAfford(price) else { return false }
         wallet.credits -= price.credits
         wallet.scrap -= price.scrap
@@ -149,6 +176,7 @@ public final class UpgradeManager {
         save.wallet = wallet
         save.highscore = highscore
         save.bestDistance = bestDistance
+        save.infiniteFunds = hasInfiniteFunds ? true : nil
         save.levels = Dictionary(uniqueKeysWithValues: levels.map { ($0.key.rawValue, $0.value) })
         store.save(save)
     }
